@@ -1,0 +1,25 @@
+<?php
+
+declare( strict_types=1 );
+
+namespace PressWOW\Security\Vendor\Symfony\Polyfill\Intl\Idn;
+
+final class Idn {
+
+	public const INTL_IDNA_VARIANT_UTS46 = 1;
+	public const IDNA_USE_STD3_RULES = 2;
+	public const IDNA_CHECK_BIDI = 4;
+	public const IDNA_CHECK_CONTEXTJ = 8;
+	public const IDNA_NONTRANSITIONAL_TO_ASCII = 16;
+
+	/**
+	 * @param array<string, mixed> $idna_info
+	 * @return string|false
+	 */
+	public static function idn_to_ascii(
+		string $domain_name,
+		int $options = 0,
+		int $variant = self::INTL_IDNA_VARIANT_UTS46,
+		array &$idna_info = array(),
+	): string|false;
+}

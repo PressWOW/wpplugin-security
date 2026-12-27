@@ -1,0 +1,91 @@
+{
+	"fields": [
+		{
+			"type": "tab",
+			"label": "General"
+		},
+		{
+			"type": "message",
+			"label": "Notice",
+			"message": "Configure the feature. <script>alert('unsafe')</script>",
+			"description": "Saved securely."
+		},
+		{
+			"name": "enabled",
+			"type": "boolean",
+			"label": "Enabled",
+			"default": true
+		},
+		{
+			"name": "summary",
+			"type": "textarea",
+			"label": "Summary",
+			"default": "Default summary"
+		},
+		{
+			"name": "attempts",
+			"type": "number",
+			"label": "Attempts",
+			"default": 5,
+			"min": 2,
+			"max": 10
+		},
+		{
+			"name": "contact",
+			"type": "email",
+			"label": "Contact",
+			"default": ""
+		},
+		{
+			"name": "endpoint",
+			"type": "url",
+			"label": "Endpoint",
+			"default": ""
+		},
+		{
+			"name": "start_time",
+			"type": "time",
+			"label": "Start time",
+			"default": "09:00"
+		},
+		{
+			"name": "channels",
+			"type": "checkbox",
+			"label": "Channels",
+			"choices": {
+				"email": "Email",
+				"sms": "SMS"
+			},
+			"default": [
+				"email"
+			]
+		},
+		{
+			"name": "mode",
+			"type": "select",
+			"label": "Mode",
+			"choices": {
+				"safe": "Safe",
+				"strict": "Strict"
+			},
+			"default": "safe"
+		},
+		{
+			"name": "delivery",
+			"type": "radio",
+			"label": "Delivery",
+			"choices": {
+				"instant": "Instant",
+				"digest": "Digest"
+			},
+			"default": "instant"
+		},
+		{
+			"name": "label",
+			"type": "text",
+			"label": "Label",
+			"description": "Shown to administrators.",
+			"default": "Default label"
+		}
+	]
+}

@@ -1,0 +1,7 @@
+{
+	"slug": "maintenance-mode",
+	"name": "Maintenance Mode",
+	"version": "1.0.0",
+	"description": "Temporarily return a maintenance response to anonymous visitors.",
+	"feature_class": "PressWOW\\Security\\Features\\MaintenanceMode\\Feature"
+}

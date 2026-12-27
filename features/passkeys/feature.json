@@ -1,0 +1,7 @@
+{
+	"slug": "passkeys",
+	"name": "Passkeys",
+	"version": "0.1.0",
+	"description": "Let users create, manage, and use passkeys for secure passwordless login.",
+	"feature_class": "PressWOW\\Security\\Features\\Passkeys\\Feature"
+}

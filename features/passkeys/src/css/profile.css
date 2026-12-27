@@ -1,0 +1,159 @@
+.pwsec-passkeys {
+	max-width: 1080px;
+}
+
+.pwsec-passkeys__confirmation {
+	margin: 16px 0 20px;
+	padding: 16px 20px;
+	border: 1px solid var(--wpds-color-stroke-surface-neutral);
+	border-left: 4px solid var(--wp-admin-theme-color, #2271b1);
+	border-radius: var(--wpds-border-radius-md);
+	background: var(--wpds-color-background-surface-neutral);
+}
+
+.pwsec-passkeys__confirmation > p:first-child {
+	margin: 0 0 12px;
+	color: var(--wpds-color-foreground-content-neutral);
+	font-weight: 500;
+}
+
+.pwsec-passkeys__enrollment {
+	min-width: 0;
+}
+
+.pwsec-passkeys__confirmation legend,
+.pwsec-passkeys__enrollment-label {
+	margin-bottom: 8px;
+	color: var(--wpds-color-foreground-content-neutral);
+	font-weight: 600;
+}
+
+.pwsec-passkeys__controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: end;
+	gap: 10px;
+	margin: 0;
+}
+
+.pwsec-passkeys__separator {
+	display: inline-flex;
+	align-items: center;
+	min-height: 40px;
+	padding: 0 2px;
+	color: var(--wpds-color-foreground-content-neutral-weak);
+}
+
+.pwsec-passkeys__field {
+	display: grid;
+	flex: 0 1 24rem;
+	max-width: 100%;
+	gap: 4px;
+	margin: 0;
+}
+
+.pwsec-passkeys__field input {
+	width: 100%;
+	max-width: 100%;
+}
+
+.pwsec-passkeys__status,
+.pwsec-passkeys__error {
+	margin: 8px 0;
+	padding-left: 12px;
+	border-left: 4px solid transparent;
+	line-height: 1.5;
+}
+
+.pwsec-passkeys__status {
+	border-left-color: #00a32a;
+}
+
+.pwsec-passkeys__error {
+	border-left-color: #d63638;
+	color: #b32d2e;
+	font-weight: 600;
+}
+
+.pwsec-passkeys__status:empty,
+.pwsec-passkeys__error:empty {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.pwsec-passkeys__table {
+	margin-top: 16px;
+	border-radius: var(--wpds-border-radius-md);
+}
+
+.pwsec-passkeys__table td,
+.pwsec-passkeys__table th {
+	vertical-align: middle;
+}
+
+.pwsec-passkeys__table [data-pwsec-label] {
+	width: 100%;
+	min-width: 10rem;
+}
+
+.pwsec-passkeys__table .button + .button {
+	margin-left: 6px;
+}
+
+.pwsec-passkeys__table .button.button-link-delete {
+	color: #b32d2e;
+	border-color: #b32d2e;
+	background: var(--wpds-color-background-surface-neutral);
+}
+
+.pwsec-passkeys__table .button.button-link-delete:hover,
+.pwsec-passkeys__table .button.button-link-delete:focus {
+	color: #8a2424;
+	border-color: #8a2424;
+	background: #fcf0f1;
+}
+
+.pwsec-passkeys :where(button, input):focus-visible {
+	outline: var(--wp-admin-border-width-focus, 2px) solid var(--wp-admin-theme-color, #2271b1);
+	outline-offset: 2px;
+}
+
+@media screen and (max-width: 782px) {
+
+	.pwsec-passkeys__confirmation {
+		padding: 14px 16px;
+	}
+
+	.pwsec-passkeys__controls {
+		align-items: stretch;
+	}
+
+	.pwsec-passkeys__separator {
+		display: none;
+	}
+
+	.pwsec-passkeys__field {
+		flex-basis: 100%;
+	}
+
+	.pwsec-passkeys__controls .button {
+		width: 100%;
+		min-height: 40px;
+	}
+
+	.pwsec-passkeys__table {
+		display: block;
+		overflow-x: auto;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+	.pwsec-passkeys *,
+	.pwsec-passkeys *::before,
+	.pwsec-passkeys *::after {
+		scroll-behavior: auto;
+		transition-duration: 0.01ms !important;
+	}
+}

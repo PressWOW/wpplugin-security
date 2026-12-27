@@ -1,0 +1,57 @@
+{
+	"fields": [
+		"not-an-object",
+		{
+			"name": ["array-name"],
+			"type": "text",
+			"default": "ignored"
+		},
+		{
+			"name": "array_type",
+			"type": ["text"],
+			"default": "ignored"
+		},
+		{
+			"name": "safe_text",
+			"type": "text",
+			"label": ["Array label"],
+			"description": ["Array description"],
+			"default": ["Array default"]
+		},
+		{
+			"name": "safe_number",
+			"type": "number",
+			"default": [7],
+			"min": [2],
+			"max": {"bad": 10}
+		},
+		{
+			"name": "safe_checkbox",
+			"type": "checkbox",
+			"choices": {
+				"safe": "Safe",
+				"bad": ["Array choice label"]
+			},
+			"default": ["safe", ["bad"]]
+		},
+		{
+			"name": "safe_select",
+			"type": "select",
+			"choices": {
+				"safe": "Safe",
+				"bad": {"label": "Array choice label"}
+			},
+			"default": ["safe"]
+		},
+		{
+			"type": "tab",
+			"label": ["Array tab label"]
+		},
+		{
+			"type": "message",
+			"label": ["Array message label"],
+			"message": ["Array message"],
+			"description": ["Array description"]
+		}
+	]
+}

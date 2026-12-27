@@ -1,0 +1,7 @@
+{
+	"slug": "secret-preview-link",
+	"name": "Secret Preview Link",
+	"version": "1.0.0",
+	"description": "Copy a tokenized preview URL for WordPress content.",
+	"feature_class": "PressWOW\\Security\\Features\\SecretPreviewLink\\Feature"
+}

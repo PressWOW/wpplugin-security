@@ -1,0 +1,14 @@
+.pwsec-passkey-login {
+	margin: 0 0 16px;
+	clear: both;
+}
+
+.pwsec-passkey-login .button {
+	width: 100%;
+}
+
+.pwsec-passkey-login__error {
+	margin: 8px 0 0;
+	color: #b32d2e;
+	font-size: 13px;
+}

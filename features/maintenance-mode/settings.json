@@ -1,0 +1,33 @@
+{
+	"fields": [
+		{
+			"name": "pwsec_maintenance_mode_enabled",
+			"type": "boolean",
+			"label": "Enable Maintenance Mode",
+			"default": 0
+		},
+		{
+			"name": "pwsec_maintenance_mode_message",
+			"type": "textarea",
+			"label": "Maintenance Message",
+			"default": "We will be back shortly."
+		},
+		{
+			"name": "pwsec_maintenance_mode_retry_after",
+			"type": "number",
+			"label": "Retry-After Delay",
+			"description": "Number of seconds visitors should wait before trying again.",
+			"default": 1800,
+			"min": 60,
+			"max": 86400,
+			"step": 60
+		},
+		{
+			"name": "pwsec_maintenance_mode_bypass_parameter",
+			"type": "text",
+			"label": "Bypass Parameter",
+			"description": "The query parameter whose presence bypasses maintenance. Its value is ignored and it is not secure.",
+			"default": "bypass"
+		}
+	]
+}

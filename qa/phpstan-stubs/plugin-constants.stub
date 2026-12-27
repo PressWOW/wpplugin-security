@@ -1,0 +1,14 @@
+<?php
+
+declare( strict_types=1 );
+
+define( 'PWSEC_VERSION', '0.0.0' );
+define( 'PWSEC_FILE', '' );
+define( 'PWSEC_PATH', '' );
+define( 'PWSEC_URL', '' );
+define( 'PWSEC_BASENAME', '' );
+define( 'ABSPATH', (string) getenv( 'WP_ABSPATH' ) );
+define( 'ARRAY_A', 'ARRAY_A' );
+define( 'HOUR_IN_SECONDS', 3600 );
+define( 'OBJECT_K', 'OBJECT_K' );
+define( 'YEAR_IN_SECONDS', 31536000 );

@@ -1,0 +1,14 @@
+{
+    "_generated_by": "scripts/sync-plugin-kernel",
+    "schema_version": 1,
+    "outputs": [
+        "src/Admin/Feature_List_Page.php",
+        "src/Admin/Feature_Manager.php",
+        "src/Admin/Feature_Settings.php",
+        "src/Contracts/Admin_Feature_Interface.php",
+        "src/Contracts/Feature_Interface.php",
+        "src/Features/Feature_Loader.php",
+        "src/Generated/Console_Update_Client.php",
+        "src/Generated/Plugin_Kernel.php"
+    ]
+}

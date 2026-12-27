@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit bootstrap="tests/bootstrap.php" colors="true">
+	<testsuites>
+		<testsuite name="PressWOW Security Integration">
+			<directory>tests/phpunit</directory>
+			<exclude>tests/phpunit/multilingual</exclude>
+		</testsuite>
+		<testsuite name="PressWOW Security Unit">
+			<directory suffix="Test.php">qa/phpunittests/Unit</directory>
+			<exclude>qa/phpunittests/Unit/ConsoleUpdateClientTest.php</exclude>
+		</testsuite>
+	</testsuites>
+	<coverage>
+		<include>
+			<file>presswow-security.php</file>
+			<directory suffix=".php">src</directory>
+			<directory suffix=".php">features</directory>
+		</include>
+		<exclude>
+			<directory>vendor</directory>
+			<directory>vendor-prefixed</directory>
+			<directory>tests</directory>
+			<directory>qa</directory>
+			<directory>bin</directory>
+		</exclude>
+	</coverage>
+	<php>
+		<env name="WP_PHPUNIT__TABLE_PREFIX" value="wptests_"/>
+	</php>
+</phpunit>

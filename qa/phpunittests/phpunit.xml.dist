@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit bootstrap="bootstrap.php" colors="true" beStrictAboutOutputDuringTests="true">
+	<testsuites>
+		<testsuite name="PressWOW Security unit tests">
+			<directory suffix="Test.php">Unit</directory>
+		</testsuite>
+	</testsuites>
+	<coverage>
+		<include>
+			<directory suffix=".php">../../src</directory>
+			<directory suffix=".php">../../features</directory>
+		</include>
+	</coverage>
+</phpunit>

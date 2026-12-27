@@ -1,0 +1,407 @@
+# Copyright (C) 2026 PressWOW
+# This file is distributed under the Proprietary.
+msgid ""
+msgstr ""
+"Content-Transfer-Encoding: 8bit\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"MIME-Version: 1.0\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"POT-Creation-Date: 2026-12-07T13:38:58+00:00\n"
+"Project-Id-Version: PressWOW Security & Privacy 0.10.0\n"
+"Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/presswow-security\n"
+"X-Domain: presswow-security\n"
+"X-Generator: WP-CLI 3.0.1\n"
+
+#. Plugin Name of the plugin
+#: presswow-security.php:3
+#: src/Abilities/Category_Registrar.php:27
+msgid "PressWOW Security & Privacy"
+msgstr ""
+
+#. Plugin URI of the plugin
+#: presswow-security.php:4
+msgid "https://presswow.com/security"
+msgstr ""
+
+#. Description of the plugin
+#: presswow-security.php:5
+msgid "Security and privacy features for WordPress."
+msgstr ""
+
+#. Author of the plugin
+#: presswow-security.php:10
+msgid "PressWOW"
+msgstr ""
+
+#. Author URI of the plugin
+#: presswow-security.php:11
+msgid "https://presswow.com"
+msgstr ""
+
+#: features/maintenance-mode/src/Abilities.php:31
+msgid "Get Maintenance Status"
+msgstr ""
+
+#: features/maintenance-mode/src/Abilities.php:32
+msgid "Returns whether Maintenance Mode is enabled along with notice text, Retry-After duration, and bypass parameter."
+msgstr ""
+
+#: features/maintenance-mode/src/Admin_Bar_Notice.php:30
+msgid "Maintenance Mode"
+msgstr ""
+
+#: features/maintenance-mode/src/Admin_Bar_Notice.php:38
+msgid "Open Bypass URL"
+msgstr ""
+
+#: features/maintenance-mode/src/Maintenance_Controller.php:69
+msgid "Maintenance"
+msgstr ""
+
+#: features/passkeys/src/Feature.php:40
+msgid "Passkeys are unavailable because this site does not have a valid secure WebAuthn hostname and origin."
+msgstr ""
+
+#: features/passkeys/src/Feature.php:50
+msgid "Passkeys could not initialize. Review the site error log or reinstall the plugin from an official release package."
+msgstr ""
+
+#: features/passkeys/src/Login_Page.php:40
+msgid "Sign in with passkey"
+msgstr ""
+
+#: features/passkeys/src/Login_Page.php:66
+msgid "Passkey sign-in failed. Try again or use your WordPress password."
+msgstr ""
+
+#: features/passkeys/src/Profile_Page.php:52
+#: features/passkeys/src/REST/Account_Controller.php:446
+#: features/passkeys/src/REST/Account_Controller.php:460
+#: features/passkeys/src/REST/Auth_Controller.php:194
+#: features/passkeys/src/REST/Auth_Controller.php:206
+msgid "The passkey request could not be completed."
+msgstr ""
+
+#: features/passkeys/src/Profile_Page.php:53
+msgid "Identity confirmation failed. Try again."
+msgstr ""
+
+#: features/passkeys/src/Profile_Page.php:54
+msgid "The passkey couldn’t be added. Confirm your identity, then try again."
+msgstr ""
+
+#: features/passkeys/src/Profile_Page.php:55
+msgid "The passkey name couldn’t be saved. Confirm your identity, then try again."
+msgstr ""
+
+#: features/passkeys/src/Profile_Page.php:56
+msgid "The passkey couldn’t be deleted. Confirm your identity, then try again."
+msgstr ""
+
+#: features/passkeys/src/Profile_Page.php:57
+msgid "The passkey couldn’t be deleted. Refresh the page and try again."
+msgstr ""
+
+#: features/passkeys/src/Profile_Page.php:58
+msgid "Passkeys aren’t available in this browser. You can still use your WordPress password."
+msgstr ""
+
+#: features/passkeys/src/Profile_Page.php:59
+msgid "Delete this passkey from this WordPress account? It will remain on the device or password manager where it’s stored."
+msgstr ""
+
+#: features/passkeys/src/Profile_Page.php:60
+msgid "Use your device’s passkey prompt to continue."
+msgstr ""
+
+#: features/passkeys/src/Profile_Page.php:61
+#: features/passkeys/src/REST/Account_Controller.php:222
+msgid "Passkey added."
+msgstr ""
+
+#: features/passkeys/src/Profile_Page.php:62
+#: features/passkeys/src/REST/Account_Controller.php:279
+msgid "Passkey renamed."
+msgstr ""
+
+#: features/passkeys/src/Profile_Page.php:63
+#: features/passkeys/src/REST/Account_Controller.php:319
+msgid "Passkey deleted."
+msgstr ""
+
+#: features/passkeys/src/Profile_Page.php:64
+#: features/passkeys/src/Profile_Page.php:132
+msgid "Unlabelled passkey"
+msgstr ""
+
+#. translators: %s: passkey label.
+#: features/passkeys/src/Profile_Page.php:66
+#: features/passkeys/src/views/credential-row.php:24
+#, php-format
+msgid "Passkey label for %s"
+msgstr ""
+
+#. translators: %s: passkey label.
+#: features/passkeys/src/Profile_Page.php:68
+#: features/passkeys/src/views/credential-row.php:59
+#, php-format
+msgid "Rename %s"
+msgstr ""
+
+#. translators: %s: passkey label.
+#: features/passkeys/src/Profile_Page.php:70
+#: features/passkeys/src/views/credential-row.php:68
+#, php-format
+msgid "Delete %s"
+msgstr ""
+
+#: features/passkeys/src/Profile_Page.php:138
+#: features/passkeys/src/REST/Account_Controller.php:532
+msgid "Device passkey"
+msgstr ""
+
+#: features/passkeys/src/Profile_Page.php:139
+#: features/passkeys/src/REST/Account_Controller.php:533
+msgid "Security key or nearby device"
+msgstr ""
+
+#: features/passkeys/src/Profile_Page.php:140
+#: features/passkeys/src/REST/Account_Controller.php:534
+msgid "Passkey"
+msgstr ""
+
+#: features/passkeys/src/REST/Account_Controller.php:149
+msgid "You are not allowed to rename this passkey."
+msgstr ""
+
+#: features/passkeys/src/REST/Account_Controller.php:352
+#: features/passkeys/src/REST/Account_Controller.php:406
+msgid "Authentication confirmed."
+msgstr ""
+
+#: features/passkeys/src/REST/Account_Controller.php:417
+msgid "Authentication is required."
+msgstr ""
+
+#: features/passkeys/src/REST/Account_Controller.php:425
+msgid "You are not allowed to manage these passkeys."
+msgstr ""
+
+#: features/passkeys/src/views/credential-row.php:47
+msgid "Never"
+msgstr ""
+
+#: features/passkeys/src/views/credential-row.php:61
+msgid "Rename"
+msgstr ""
+
+#: features/passkeys/src/views/credential-row.php:70
+msgid "Delete"
+msgstr ""
+
+#: features/passkeys/src/views/profile.php:25
+msgid "Passkeys"
+msgstr ""
+
+#: features/passkeys/src/views/profile.php:38
+msgid "Confirm your identity before you add, rename, or delete a passkey."
+msgstr ""
+
+#: features/passkeys/src/views/profile.php:42
+msgid "Confirm with a passkey"
+msgstr ""
+
+#: features/passkeys/src/views/profile.php:47
+msgid "Current WordPress password"
+msgstr ""
+
+#: features/passkeys/src/views/profile.php:57
+msgid "Confirm with password"
+msgstr ""
+
+#: features/passkeys/src/views/profile.php:65
+msgid "Add a passkey"
+msgstr ""
+
+#: features/passkeys/src/views/profile.php:69
+msgid "Passkey label"
+msgstr ""
+
+#: features/passkeys/src/views/profile.php:78
+msgid "Add passkey"
+msgstr ""
+
+#: features/passkeys/src/views/profile.php:89
+msgid "Registered passkeys"
+msgstr ""
+
+#: features/passkeys/src/views/profile.php:92
+msgid "Label"
+msgstr ""
+
+#: features/passkeys/src/views/profile.php:93
+msgid "Passkey type"
+msgstr ""
+
+#: features/passkeys/src/views/profile.php:94
+msgid "Created"
+msgstr ""
+
+#: features/passkeys/src/views/profile.php:95
+msgid "Last used"
+msgstr ""
+
+#: features/passkeys/src/views/profile.php:97
+msgid "Actions"
+msgstr ""
+
+#: features/passkeys/src/views/profile.php:108
+msgid "No passkeys are registered."
+msgstr ""
+
+#: features/passkeys/src/views/profile.php:112
+msgid "If all sign-in methods are lost, use the normal WordPress password reset and account recovery process."
+msgstr ""
+
+#: features/secret-preview-link/src/Abilities.php:33
+msgid "Get Preview Link"
+msgstr ""
+
+#: features/secret-preview-link/src/Abilities.php:34
+msgid "Generates a signed tokenized secret preview URL for an editable post or page."
+msgstr ""
+
+#: features/secret-preview-link/src/Abilities.php:44
+msgid "Target post ID."
+msgstr ""
+
+#: features/secret-preview-link/src/Abilities.php:95
+#: features/secret-preview-link/src/REST/Controller.php:66
+msgid "The requested content was not found."
+msgstr ""
+
+#: features/secret-preview-link/src/Entity_Actions.php:58
+msgid "Copy Secret Preview Link"
+msgstr ""
+
+#: features/secret-preview-link/src/REST/Controller.php:53
+msgid "You are not allowed to create a preview link for this content."
+msgstr ""
+
+#: presswow-security.php:72
+#: presswow-security.php:165
+msgid "PressWOW Security & Privacy does not support WordPress Multisite."
+msgstr ""
+
+#: presswow-security.php:130
+#: src/Generated/Plugin_Kernel.php:214
+msgid "PressWOW Security & Privacy could not load its isolated production dependencies. Reinstall the plugin from an official release package."
+msgstr ""
+
+#: presswow-security.php:166
+msgid "Plugin activation failed"
+msgstr ""
+
+#: src/Abilities/Category_Registrar.php:28
+msgid "Abilities exposed by active PressWOW Security & Privacy features."
+msgstr ""
+
+#: src/Admin/Feature_List_Page.php:68
+#: src/Admin/Feature_List_Page.php:215
+msgid "Settings"
+msgstr ""
+
+#: src/Admin/Feature_List_Page.php:153
+msgid "Settings saved."
+msgstr ""
+
+#: src/Admin/Feature_List_Page.php:156
+msgid "Security & Privacy Features"
+msgstr ""
+
+#: src/Admin/Feature_List_Page.php:159
+msgid "No features found. Add features to the features/ directory."
+msgstr ""
+
+#: src/Admin/Feature_List_Page.php:165
+msgid "Feature"
+msgstr ""
+
+#: src/Admin/Feature_List_Page.php:168
+msgid "Description"
+msgstr ""
+
+#: src/Admin/Feature_List_Page.php:208
+msgid "Deactivate"
+msgstr ""
+
+#: src/Admin/Feature_List_Page.php:222
+msgid "Activate"
+msgstr ""
+
+#. translators: %s: version number
+#: src/Admin/Feature_List_Page.php:237
+#, php-format
+msgid "Version %s"
+msgstr ""
+
+#: src/Admin/Feature_List_Page.php:397
+msgid "Passkeys could not be activated."
+msgstr ""
+
+#: src/Admin/Feature_Settings.php:139
+msgid "Save Settings"
+msgstr ""
+
+#: src/Admin/Feature_Settings.php:309
+msgid "Enabled"
+msgstr ""
+
+#. translators: %s: feature name.
+#: src/Features/Feature_Loader.php:103
+#, php-format
+msgid "%s could not initialize. Review the site error log."
+msgstr ""
+
+#. translators: %s: required PHP version.
+#: src/Generated/Plugin_Kernel.php:45
+#, php-format
+msgid "PressWOW Security & Privacy requires PHP %s or higher."
+msgstr ""
+
+#. translators: %s: required WordPress version.
+#: src/Generated/Plugin_Kernel.php:53
+#, php-format
+msgid "PressWOW Security & Privacy requires WordPress %s or higher."
+msgstr ""
+
+#: features/secret-preview-link/assets/js/entity-actions.js:37
+msgid "Secret preview link copied to clipboard."
+msgstr ""
+
+#: features/secret-preview-link/src/js/editor/index.js:26
+#: features/secret-preview-link/src/js/editor/index.js:41
+msgid "Save the post first to generate a preview link."
+msgstr ""
+
+#: features/secret-preview-link/src/js/editor/index.js:45
+msgid "Could not generate preview link."
+msgstr ""
+
+#: features/secret-preview-link/src/js/editor/index.js:63
+msgid "Preview link copied to clipboard."
+msgstr ""
+
+#: features/secret-preview-link/src/js/editor/index.js:70
+msgid "Open link"
+msgstr ""
+
+#: features/secret-preview-link/src/js/editor/index.js:79
+msgid "Could not copy link to clipboard."
+msgstr ""
+
+#: features/secret-preview-link/src/js/editor/index.js:88
+msgid "Copy secret preview link"
+msgstr ""
