@@ -77,8 +77,15 @@ final class Plugin_Kernel {
 	public static function load_autoloader(): bool {
 		$autoload = PWSEC_PATH . 'vendor-prefixed/autoload.php';
 		if ( is_readable( $autoload ) ) {
-			require_once $autoload;
-			return true;
+			try {
+				require_once $autoload;
+				$loaded = class_exists( Plugin::class );
+			} catch ( \Throwable ) {
+				$loaded = false;
+			}
+			if ( $loaded ) {
+				return true;
+			}
 		}
 
 		self::add_missing_dependency_notice();
