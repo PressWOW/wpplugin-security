@@ -12,111 +12,60 @@ use PressWOW\Security\Features\Passkeys\Credential;
 
 final class CredentialTest extends TestCase {
 
-	public function test_stores_values_and_computes_sha256_lookup_hash(): void {
-		$credential = $this->credential();
-
-		self::assertSame(
-			hash( 'sha256', 'credential-id', true ),
-			$credential->lookup_hash()
-		);
-	}
-
-	public function test_rejects_invalid_user_id_or_empty_credential_fields(): void {
-		$this->expectException( InvalidArgumentException::class );
-		new Credential(
-			null,
-			0,
-			'credential-id',
-			'serialized-source',
-			0,
-			array(),
-			null,
-			false,
-			false,
-			null,
-			'Passkey',
-			new DateTimeImmutable( '2026-07-25 12:00:00 UTC' )
-		);
-	}
-
-	public function test_rejects_oversized_credential_identifiers(): void {
-		$this->expectException( InvalidArgumentException::class );
-		new Credential(
-			null,
-			1,
-			str_repeat( 'a', 65537 ),
-			'source',
-			0,
-			array(),
-			null,
-			false,
-			false,
-			null,
-			'Passkey',
-			new DateTimeImmutable( '2026-07-25 12:00:00 UTC' )
-		);
-	}
-
-	public function test_rejects_negative_signature_counter(): void {
-		$this->expectException( InvalidArgumentException::class );
-		$this->credential( signature_counter: -1 );
-	}
-
-	public function test_rejects_backup_state_without_backup_eligibility(): void {
-		$this->expectException( InvalidArgumentException::class );
-		$this->credential( backup_eligible: false, backup_state: true );
-	}
-
-	public function test_rejects_invalid_aaguid_length(): void {
-		$this->expectException( InvalidArgumentException::class );
-		$this->credential( aaguid: 'short' );
-	}
-
-	public function test_rejects_invalid_authenticator_attachment(): void {
-		$this->expectException( InvalidArgumentException::class );
-		$this->credential( authenticator_attachment: 'roaming' );
-	}
-
-	public function test_rejects_labels_over_100_characters(): void {
-		$this->expectException( InvalidArgumentException::class );
-		$this->credential( label: str_repeat( 'é', 101 ) );
-	}
-
-	public function test_stores_and_validates_counter_revision(): void {
-		$default = $this->credential();
+	public function test_stores_values_counter_revision_and_sha256_lookup_hash(): void {
+		$default = $this->make();
+		self::assertSame( hash( 'sha256', 'credential-id', true ), $default->lookup_hash() );
 		self::assertSame( 0, $default->counter_revision );
-
-		$custom = $this->credential( counter_revision: 3 );
-		self::assertSame( 3, $custom->counter_revision );
-
-		$this->expectException( InvalidArgumentException::class );
-		$this->credential( counter_revision: -1 );
+		self::assertSame( 3, $this->make( array( 'counter_revision' => 3 ) )->counter_revision );
 	}
 
-	private function credential(
-		int $signature_counter = 0,
-		bool $backup_eligible = true,
-		bool $backup_state = false,
-		?string $aaguid = null,
-		?string $authenticator_attachment = 'platform',
-		string $label = 'Passkey',
-		int $counter_revision = 0,
-	): Credential {
+	/**
+	 * @dataProvider invalid_credentials
+	 *
+	 * @param array<string, mixed> $overrides
+	 */
+	public function test_rejects_invalid_credential_values( array $overrides ): void {
+		$this->expectException( InvalidArgumentException::class );
+		$this->make( $overrides );
+	}
+
+	/**
+	 * @return array<string, array{array<string, mixed>}>
+	 */
+	public function invalid_credentials(): array {
+		return array(
+			'non-positive user id'        => array( array( 'user_id' => 0 ) ),
+			'empty credential id'         => array( array( 'credential_id' => '' ) ),
+			'empty credential source'     => array( array( 'credential_source' => '' ) ),
+			'oversized credential id'     => array( array( 'credential_id' => str_repeat( 'a', 65537 ) ) ),
+			'negative signature counter'  => array( array( 'signature_counter' => -1 ) ),
+			'backed up without eligible'  => array( array( 'backup_eligible' => false, 'backup_state' => true ) ),
+			'invalid aaguid length'       => array( array( 'aaguid' => 'short' ) ),
+			'invalid attachment'          => array( array( 'authenticator_attachment' => 'roaming' ) ),
+			'label over 100 multibyte'    => array( array( 'label' => str_repeat( 'é', 101 ) ) ),
+			'negative counter revision'   => array( array( 'counter_revision' => -1 ) ),
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $overrides
+	 */
+	private function make( array $overrides = array() ): Credential {
 		return new Credential(
 			null,
-			1,
-			'credential-id',
-			'serialized-source',
-			$signature_counter,
+			$overrides['user_id'] ?? 1,
+			$overrides['credential_id'] ?? 'credential-id',
+			$overrides['credential_source'] ?? 'serialized-source',
+			$overrides['signature_counter'] ?? 0,
 			array( 'internal' ),
-			$authenticator_attachment,
-			$backup_eligible,
-			$backup_state,
-			$aaguid ?? random_bytes( 16 ),
-			$label,
+			array_key_exists( 'authenticator_attachment', $overrides ) ? $overrides['authenticator_attachment'] : 'platform',
+			$overrides['backup_eligible'] ?? true,
+			$overrides['backup_state'] ?? false,
+			array_key_exists( 'aaguid', $overrides ) ? $overrides['aaguid'] : random_bytes( 16 ),
+			$overrides['label'] ?? 'Passkey',
 			new DateTimeImmutable( '2026-07-25 12:00:00 UTC' ),
 			null,
-			$counter_revision
+			$overrides['counter_revision'] ?? 0
 		);
 	}
 }

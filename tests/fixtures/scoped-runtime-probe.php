@@ -41,7 +41,7 @@ function register_deactivation_hook( string $file, mixed $callback ): void {
 
 require $plugin_dir . '/presswow-security.php';
 
-$loaded = pwsec_load_release_autoloader();
+$loaded = \PressWOW\Security\Generated\Plugin_Kernel::load_autoloader();
 $result = array(
 	'loaded'                => $loaded,
 	'webauthn_loaded_by_bootstrap' => class_exists(

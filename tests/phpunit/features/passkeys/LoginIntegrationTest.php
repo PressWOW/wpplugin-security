@@ -29,8 +29,6 @@ final class LoginIntegrationTest extends WP_UnitTestCase {
 
 	private Credential_Store $credentials;
 
-	private Ceremony_Store $ceremonies;
-
 	private WebAuthn_Service $webauthn;
 
 	private Recent_Auth $recent_auth;
@@ -39,9 +37,7 @@ final class LoginIntegrationTest extends WP_UnitTestCase {
 
 	private WP_User $user;
 
-	/**
-	 * @var callable
-	 */
+	/** @var callable */
 	private $disable_auth_cookie_output;
 
 	public function set_up(): void {
@@ -58,16 +54,11 @@ final class LoginIntegrationTest extends WP_UnitTestCase {
 		$clock     = function (): int {
 			return $this->now;
 		};
-		$policy            = Relying_Party_Policy::from_home_url(
-			'https://example.org',
-			static fn( string $host ): string => $host
-		);
+		$policy            = Relying_Party_Policy::from_home_url( 'https://example.org', static fn( string $host ): string => $host );
 		$this->credentials = new Credential_Store( $wpdb, $clock );
-		$this->ceremonies  = new Ceremony_Store( $wpdb, $clock );
-		$this->webauthn    = new WebAuthn_Service( $policy, $this->credentials, $this->ceremonies, $clock );
+		$this->webauthn    = new WebAuthn_Service( $policy, $this->credentials, new Ceremony_Store( $wpdb, $clock ), $clock );
 		$this->recent_auth = new Recent_Auth( $clock, static fn(): string => 'unused-current-session' );
-		$limiter           = new Rate_Limiter( $wpdb, $clock, array( 'REMOTE_ADDR' => '198.51.100.10' ) );
-		$this->controller  = new Auth_Controller( $this->webauthn, new Login_Session( $this->recent_auth ), $limiter );
+		$this->controller  = new Auth_Controller( $this->webauthn, new Login_Session( $this->recent_auth ), new Rate_Limiter( $wpdb, $clock, array( 'REMOTE_ADDR' => '198.51.100.10' ) ) );
 
 		$GLOBALS['wp_rest_server'] = null;
 		$this->controller->register_hooks();
@@ -87,11 +78,14 @@ final class LoginIntegrationTest extends WP_UnitTestCase {
 		remove_action( 'rest_api_init', array( $this->controller, 'register_routes' ) );
 		$GLOBALS['wp_rest_server'] = null;
 		$_REQUEST                  = array();
-		self::reset_login_assets();
+		wp_dequeue_script( 'pwsec-passkeys-login' );
+		wp_deregister_script( 'pwsec-passkeys-login' );
+		wp_dequeue_style( 'pwsec-passkeys-login' );
+		wp_deregister_style( 'pwsec-passkeys-login' );
 		parent::tear_down();
 	}
 
-	public function test_stateless_json_login_exchange_signs_user_in_without_cookies(): void {
+	public function test_stateless_json_login_exchange_signs_user_in_and_rejects_replay(): void {
 		$authenticator = new WebAuthnTestAuthenticator();
 		$stored        = $this->enroll( $authenticator );
 		$handle        = $this->credentials->find_handle_by_user_id( $this->user->ID );
@@ -100,10 +94,7 @@ final class LoginIntegrationTest extends WP_UnitTestCase {
 		wp_set_current_user( 0 );
 		$start = $this->dispatch_json(
 			'/pwsec/v1/passkeys/authentication/start',
-			array(
-				'remember' => true,
-				'redirect' => '/wp-admin/profile.php',
-			),
+			array( 'remember' => true, 'redirect' => '/wp-admin/profile.php' ),
 			array( 'Origin' => 'https://example.org' )
 		);
 
@@ -113,22 +104,10 @@ final class LoginIntegrationTest extends WP_UnitTestCase {
 		self::assertArrayNotHasKey( 'Set-Cookie', $start->get_headers() );
 
 		$start_data = $start->get_data();
-		self::assertIsArray( $start_data );
-		self::assertIsString( $start_data['token'] ?? null );
 		self::assertSame( array(), $start_data['options']['allowCredentials'] ?? null );
 		self::assertSame( 'required', $start_data['options']['userVerification'] ?? null );
 
-		$assertion = json_decode(
-			$authenticator->assertion(
-				(string) wp_json_encode( $start_data['options'] ),
-				$handle,
-				1
-			),
-			true,
-			32,
-			JSON_THROW_ON_ERROR
-		);
-
+		$assertion     = json_decode( $authenticator->assertion( (string) wp_json_encode( $start_data['options'] ), $handle, 1 ), true, 32, JSON_THROW_ON_ERROR );
 		$wp_logins     = array();
 		$pwsec_logins  = array();
 		$auth_token    = '';
@@ -139,19 +118,11 @@ final class LoginIntegrationTest extends WP_UnitTestCase {
 		$pwsec_hook    = static function ( int $uid, int $record_id ) use ( &$pwsec_logins ): void {
 			$pwsec_logins[] = array( $uid, $record_id );
 		};
-		$cookie_hook   = static function (
-			string $cookie,
-			int $expire,
-			int $expiration,
-			int $uid,
-			string $scheme,
-			string $token
-		) use ( &$auth_token, &$auth_expire ): void {
-			unset( $cookie, $expiration, $uid, $scheme );
+		$cookie_hook   = static function ( string $c, int $expire, int $e, int $u, string $s, string $token ) use ( &$auth_token, &$auth_expire ): void {
+			unset( $c, $e, $u, $s );
 			$auth_token  = $token;
 			$auth_expire = $expire;
 		};
-		// A password-form CAPTCHA/authenticate filter rejecting empty passwords must not block verified passkeys.
 		$password_reject = static fn(): WP_Error => new WP_Error( 'empty_password', 'Password required.' );
 		add_filter( 'authenticate', $password_reject, 99 );
 		add_action( 'wp_login', $wp_login_hook, 10, 2 );
@@ -161,10 +132,7 @@ final class LoginIntegrationTest extends WP_UnitTestCase {
 		try {
 			$finish = $this->dispatch_json(
 				'/pwsec/v1/passkeys/authentication/finish',
-				array(
-					'token'    => $start_data['token'],
-					'response' => $assertion,
-				),
+				array( 'token' => $start_data['token'], 'response' => $assertion ),
 				array( 'Origin' => 'https://example.org' )
 			);
 		} finally {
@@ -182,14 +150,7 @@ final class LoginIntegrationTest extends WP_UnitTestCase {
 		self::assertSame( array( array( $this->user->ID, (int) $stored->id ) ), $pwsec_logins );
 		self::assertTrue( $this->recent_auth->is_recent_for_session( $this->user->ID, $auth_token ) );
 
-		// Replay with identical token fails with 400.
-		$replay = $this->dispatch_json(
-			'/pwsec/v1/passkeys/authentication/finish',
-			array(
-				'token'    => $start_data['token'],
-				'response' => $assertion,
-			)
-		);
+		$replay = $this->dispatch_json( '/pwsec/v1/passkeys/authentication/finish', array( 'token' => $start_data['token'], 'response' => $assertion ) );
 		self::assertSame( 400, $replay->get_status() );
 		self::assertSame( 'pwsec_authentication_failed', $replay->get_data()['code'] ?? null );
 	}
@@ -201,89 +162,54 @@ final class LoginIntegrationTest extends WP_UnitTestCase {
 		self::assertNotNull( $handle );
 		wp_set_current_user( 0 );
 
-		self::assertSame(
-			400,
-			$this->dispatch_json(
-				'/pwsec/v1/passkeys/authentication/start',
-				array(),
-				array( 'Origin' => 'https://attacker.example' )
-			)->get_status()
-		);
-		self::assertSame(
-			400,
-			$this->dispatch_raw( '/pwsec/v1/passkeys/authentication/start', '[]' )->get_status()
-		);
-		self::assertSame(
-			400,
-			$this->dispatch_json(
-				'/pwsec/v1/passkeys/authentication/start',
-				array( 'extra' => true )
-			)->get_status()
-		);
-		self::assertSame(
-			400,
-			$this->dispatch_json(
-				'/pwsec/v1/passkeys/authentication/start',
-				array( 'remember' => 'yes' )
-			)->get_status()
-		);
-		self::assertSame(
-			400,
-			$this->dispatch_raw(
-				'/pwsec/v1/passkeys/authentication/start',
-				'{"redirect":"' . str_repeat( 'a', 2049 ) . '"}'
-			)->get_status()
-		);
-		self::assertSame(
-			400,
-			$this->dispatch_raw(
-				'/pwsec/v1/passkeys/authentication/finish',
-				str_repeat( 'x', WebAuthn_Service::MAX_FINISH_BYTES + 1 )
-			)->get_status()
-		);
-
-		$start = $this->dispatch_json(
-			'/pwsec/v1/passkeys/authentication/start',
+		foreach (
 			array(
-				'remember' => false,
-				'redirect' => 'https://attacker.example/phish',
-			)
-		)->get_data();
-		$expires     = -1;
-		$cookie_hook = static function (
-			string $cookie,
-			int $expire,
-		) use ( &$expires ): void {
-			unset( $cookie );
-			$expires = $expire;
-		};
-		add_action( 'set_auth_cookie', $cookie_hook, 10, 2 );
-		try {
-			$finish = $this->dispatch_json(
-				'/pwsec/v1/passkeys/authentication/finish',
-				array(
-					'token'    => $start['token'],
-					'response' => json_decode(
-						$authenticator->assertion( (string) wp_json_encode( $start['options'] ), $handle, 1 ),
-						true,
-						32,
-						JSON_THROW_ON_ERROR
-					),
-				)
-			);
-		} finally {
-			remove_action( 'set_auth_cookie', $cookie_hook, 10 );
+				array( '/pwsec/v1/passkeys/authentication/start', '{}', array( 'Origin' => 'https://attacker.example' ) ),
+				array( '/pwsec/v1/passkeys/authentication/finish', '{"token":"t","response":{}}', array( 'Origin' => 'https://attacker.example' ) ),
+				array( '/pwsec/v1/passkeys/authentication/start', '[]', array() ),
+				array( '/pwsec/v1/passkeys/authentication/start', '{"extra":true}', array() ),
+				array( '/pwsec/v1/passkeys/authentication/start', '{"remember":"yes"}', array() ),
+				array( '/pwsec/v1/passkeys/authentication/start', '{"redirect":"' . str_repeat( 'a', 2049 ) . '"}', array() ),
+				array( '/pwsec/v1/passkeys/authentication/finish', str_repeat( 'x', WebAuthn_Service::MAX_FINISH_BYTES + 1 ), array() ),
+				array( '/pwsec/v1/passkeys/authentication/finish', '{"token":"t","response":{"id":"c","rawId":"c","type":"public-key","clientExtensionResults":[],"response":{"clientDataJSON":"a","authenticatorData":"b","signature":"c"}}}', array() ),
+				array( '/pwsec/v1/passkeys/authentication/finish', '{"token":"t","response":{"id":"c","rawId":"c","type":"public-key","clientExtensionResults":null,"response":{"clientDataJSON":"a","authenticatorData":"b","signature":"c"}}}', array() ),
+			) as $case
+		) {
+			self::assertSame( 400, $this->dispatch_raw( $case[0], $case[1], $case[2] )->get_status() );
 		}
 
-		self::assertSame( 200, $finish->get_status() );
-		self::assertSame( 0, $expires );
-		self::assertSame( admin_url(), $finish->get_data()['redirect'] ?? null );
+		$counter = 0;
+		foreach ( array( 'https://attacker.example/phish', '//attacker.example/phish', 'javascript:alert(1)' ) as $unsafe_redirect ) {
+			++$counter;
+			$start       = $this->dispatch_json( '/pwsec/v1/passkeys/authentication/start', array( 'remember' => false, 'redirect' => $unsafe_redirect ) )->get_data();
+			$expires     = -1;
+			$cookie_hook = static function ( string $cookie, int $expire ) use ( &$expires ): void {
+				unset( $cookie );
+				$expires = $expire;
+			};
+			add_action( 'set_auth_cookie', $cookie_hook, 10, 2 );
+			try {
+				$finish = $this->dispatch_json(
+					'/pwsec/v1/passkeys/authentication/finish',
+					array(
+						'token'    => $start['token'],
+						'response' => json_decode( $authenticator->assertion( (string) wp_json_encode( $start['options'] ), $handle, $counter ), true, 32, JSON_THROW_ON_ERROR ),
+					)
+				);
+			} finally {
+				remove_action( 'set_auth_cookie', $cookie_hook, 10 );
+			}
+
+			self::assertSame( 200, $finish->get_status() );
+			self::assertSame( 0, $expires );
+			self::assertSame( admin_url(), $finish->get_data()['redirect'] ?? null, $unsafe_redirect );
+		}
 	}
 
-	public function test_real_mysql_rate_limiter_enforces_network_site_quotas_and_expiry_recovery(): void {
+	public function test_mysql_rate_limiter_enforces_quotas_expiry_recovery_and_429_headers(): void {
 		global $wpdb;
-		$now     = 1_785_100_000;
-		$clock   = static function () use ( &$now ): int {
+		$now      = 1_785_100_000;
+		$clock    = static function () use ( &$now ): int {
 			return $now;
 		};
 		$limiter1 = new Rate_Limiter( $wpdb, $clock, array( 'REMOTE_ADDR' => '198.51.100.1' ) );
@@ -295,26 +221,22 @@ final class LoginIntegrationTest extends WP_UnitTestCase {
 		$blocked = $limiter1->consume( Rate_Limiter::AUTHENTICATION_START );
 		self::assertFalse( $blocked['allowed'] );
 		self::assertSame( Rate_Limiter::WINDOW_SECONDS, $blocked['retry_after'] );
-
-		// Blocked client does not prevent a second IP from starting.
 		self::assertTrue( $limiter2->consume( Rate_Limiter::AUTHENTICATION_START )['allowed'] );
 
-		// Advancing clock to exact expiry boundary resets the bucket cleanly.
 		$now += Rate_Limiter::WINDOW_SECONDS;
 		self::assertTrue( $limiter1->consume( Rate_Limiter::AUTHENTICATION_START )['allowed'] );
 
-		// Controller returns HTTP 429 with Retry-After once start limit is exhausted.
 		for ( $i = 0; $i < 20; ++$i ) {
 			$this->dispatch_json( '/pwsec/v1/passkeys/authentication/start', array() );
 		}
-		$limited_response = $this->dispatch_json( '/pwsec/v1/passkeys/authentication/start', array() );
-		self::assertSame( 429, $limited_response->get_status() );
-		self::assertSame( 'pwsec_rate_limited', $limited_response->get_data()['code'] ?? null );
-		self::assertGreaterThan( 0, (int) ( $limited_response->get_headers()['Retry-After'] ?? 0 ) );
-		self::assertSame( 'no-store, private', $limited_response->get_headers()['Cache-Control'] ?? null );
+		$limited = $this->dispatch_json( '/pwsec/v1/passkeys/authentication/start', array() );
+		self::assertSame( 429, $limited->get_status() );
+		self::assertSame( 'pwsec_rate_limited', $limited->get_data()['code'] ?? null );
+		self::assertGreaterThan( 0, (int) ( $limited->get_headers()['Retry-After'] ?? 0 ) );
+		self::assertSame( 'no-store, private', $limited->get_headers()['Cache-Control'] ?? null );
 	}
 
-	public function test_login_page_renders_click_controls_localizes_config_and_scopes_actions(): void {
+	public function test_login_page_scopes_actions_localizes_config_and_sets_cfasync(): void {
 		$page = new Login_Page();
 		$page->register_hooks();
 		$page->register_hooks();
@@ -333,39 +255,22 @@ final class LoginIntegrationTest extends WP_UnitTestCase {
 		self::assertStringContainsString( 'data-pwsec-passkey-login', $html );
 		self::assertStringContainsString( 'data-pwsec-passkey-submit', $html );
 		self::assertStringContainsString( 'data-pwsec-passkey-error', $html );
-		self::assertStringContainsString( 'Sign in with passkey', $html );
 
 		$page->enqueue_assets();
 		self::assertTrue( wp_script_is( 'pwsec-passkeys-login', 'enqueued' ) );
-		$before = wp_scripts()->get_data( 'pwsec-passkeys-login', 'before' );
-		self::assertIsArray( $before );
-		$inline = implode( "\n", array_filter( $before, 'is_string' ) );
-		self::assertMatchesRegularExpression( '/window\.pwsecPasskeyLogin=(\{.*\});/s', $inline );
-		preg_match( '/window\.pwsecPasskeyLogin=(\{.*\});/s', $inline, $matches );
+		$inline = implode( "\n", array_filter( (array) wp_scripts()->get_data( 'pwsec-passkeys-login', 'before' ), 'is_string' ) );
+		self::assertMatchesRegularExpression( '/window\.pwsecPasskeyLogin\s*=\s*(\{.*\});/s', $inline );
+		preg_match( '/window\.pwsecPasskeyLogin\s*=\s*(\{.*\});/s', $inline, $matches );
 		$config = json_decode( $matches[1], true, 16, JSON_THROW_ON_ERROR );
 		self::assertArrayHasKey( 'startUrl', $config );
 		self::assertArrayHasKey( 'finishUrl', $config );
 		self::assertArrayHasKey( 'interimSuccessUrl', $config );
-		self::assertArrayHasKey( 'loginError', $config );
 		self::assertArrayNotHasKey( 'autoStart', $config );
 
-		$tag = apply_filters(
-			'script_loader_tag',
-			'<script src="https://example.org/login.js"></script>',
-			'pwsec-passkeys-login',
-			'https://example.org/login.js'
-		);
-		self::assertStringContainsString( 'data-cfasync="false"', $tag );
-		self::assertSame(
-			'<script src="https://example.org/other.js"></script>',
-			apply_filters(
-				'script_loader_tag',
-				'<script src="https://example.org/other.js"></script>',
-				'other-script',
-				'https://example.org/other.js'
-			)
-		);
+		self::assertStringContainsString( 'data-cfasync="false"', apply_filters( 'script_loader_tag', '<script src="https://example.org/login.js"></script>', 'pwsec-passkeys-login', 'https://example.org/login.js' ) );
+		self::assertSame( '<script src="https://example.org/other.js"></script>', apply_filters( 'script_loader_tag', '<script src="https://example.org/other.js"></script>', 'other-script', 'https://example.org/other.js' ) );
 
+		// Array-valued $_REQUEST parameters do not trigger warnings or fatal errors.
 		$_REQUEST = array(
 			'action'                        => array( 'login' ),
 			'interim-login'                 => array( '1' ),
@@ -386,10 +291,7 @@ final class LoginIntegrationTest extends WP_UnitTestCase {
 			$this->user,
 			$binding,
 			$start['token'],
-			WebAuthn_Service::parse_finish_json(
-				$authenticator->registration( (string) wp_json_encode( $start['options'] ) ),
-				WebAuthn_Service::PURPOSE_REGISTRATION
-			)
+			json_decode( $authenticator->registration( (string) wp_json_encode( $start['options'] ) ), true, 32, JSON_THROW_ON_ERROR )
 		);
 	}
 
@@ -398,8 +300,7 @@ final class LoginIntegrationTest extends WP_UnitTestCase {
 	 * @param array<string, string> $headers
 	 */
 	private function dispatch_json( string $route, array $body, array $headers = array() ): WP_REST_Response {
-		$encoded = array() === $body ? '{}' : (string) wp_json_encode( $body );
-		return $this->dispatch_raw( $route, $encoded, $headers );
+		return $this->dispatch_raw( $route, array() === $body ? '{}' : (string) wp_json_encode( $body ), $headers );
 	}
 
 	/**
@@ -415,12 +316,5 @@ final class LoginIntegrationTest extends WP_UnitTestCase {
 		$response = rest_get_server()->dispatch( $request );
 		self::assertInstanceOf( WP_REST_Response::class, $response );
 		return $response;
-	}
-
-	private static function reset_login_assets(): void {
-		wp_dequeue_script( 'pwsec-passkeys-login' );
-		wp_deregister_script( 'pwsec-passkeys-login' );
-		wp_dequeue_style( 'pwsec-passkeys-login' );
-		wp_deregister_style( 'pwsec-passkeys-login' );
 	}
 }

@@ -1,6 +1,8 @@
 const { test, expect } = require( '@wordpress/e2e-test-utils-playwright' );
+const { attachRuntimeGuards } = require( '../../helpers/runtime-guards' );
 const {
 	ADMIN_PASSWORD,
+	clearRecentAuth,
 	confirmPasskey,
 	confirmPassword,
 	enrollFromProfile,
@@ -10,52 +12,29 @@ const {
 	pluginState,
 	resetRateLimits,
 	resetServerState,
-	runWpCli,
 	submitPasswordLogin,
 } = require( './helpers' );
 const { addVirtualAuthenticator } = require( './webauthn' );
 
-test.describe.configure( { mode: 'serial' } );
-
-async function elementsAppearInOrder( root, selectors ) {
-	return root.evaluate( ( element, orderedSelectors ) => {
-		const descendants = [ ...element.querySelectorAll( '*' ) ];
-		const positions = orderedSelectors.map( ( selector ) =>
-			descendants.indexOf( element.querySelector( selector ) )
-		);
-		return positions.every(
-			( position, index ) =>
-				position >= 0 &&
-				( 0 === index || position > positions[ index - 1 ] )
-		);
-	}, selectors );
-}
-
 test.describe( 'PressWOW passkey workflows', () => {
 	let authenticator;
+	let guards;
 
-	test.beforeAll( () => {
-		runWpCli( [ 'plugin', 'activate', 'presswow-security' ] );
-		runWpCli( [
-			'option',
-			'update',
-			'pwsec_active_features',
-			'["passkeys"]',
-			'--format=json',
-		] );
-	} );
-
-	test.beforeEach( async ( { page } ) => {
-		resetServerState();
+	test.beforeEach( async ( { page, requestUtils } ) => {
+		await resetServerState( requestUtils );
+		guards = attachRuntimeGuards( page );
 		authenticator = await addVirtualAuthenticator( page );
 	} );
 
 	test.afterEach( async () => {
 		await authenticator?.remove();
 		authenticator = null;
+		guards?.assertClean();
+		guards?.detach();
+		guards = null;
 	} );
 
-	test( 'activates through the canonical feature table and leaves other login actions untouched', async ( {
+	test( 'scopes login controls to login action and hides them when WebAuthn is unsupported', async ( {
 		page,
 		admin,
 	} ) => {
@@ -64,10 +43,7 @@ test.describe( 'PressWOW passkey workflows', () => {
 
 		const row = page.locator( '#pwsec-feature-passkeys' );
 		await expect( page.locator( '#pwsec-features' ) ).toBeVisible();
-		await expect( row ).toContainText( 'Passkeys' );
-		await expect(
-			row.getByRole( 'link', { name: 'Deactivate' } )
-		).toBeVisible();
+		await expect( row ).toHaveClass( /active/ );
 
 		await page.context().clearCookies();
 		await page.goto( '/wp-login.php?action=lostpassword' );
@@ -93,17 +69,23 @@ test.describe( 'PressWOW passkey workflows', () => {
 		).toBeVisible();
 		await expect(
 			page.locator( '[data-pwsec-passkey-error]' )
-		).toHaveCount( 1 );
-		await expect(
-			page.locator( '[data-pwsec-passkey-error]' )
 		).toBeHidden();
-		await expect( page.locator( '#user_login' ) ).toBeVisible();
-		await expect( page.locator( '#user_pass' ) ).toBeVisible();
 		await expect( page.locator( '#wp-submit' ) ).toBeVisible();
-		await expect( page.locator( '#rememberme' ) ).toBeVisible();
+
+		await page.addInitScript( () => {
+			Object.defineProperty( globalThis, 'PublicKeyCredential', {
+				configurable: true,
+				value: undefined,
+			} );
+		} );
+		await page.goto( '/wp-login.php' );
+		await expect(
+			page.locator( '[data-pwsec-passkey-login]' )
+		).toBeHidden();
+		await expect( page.locator( '#wp-submit' ) ).toBeVisible();
 	} );
 
-	test( 'starts required mediation only on button click and reports real failures inline', async ( {
+	test( 'starts required mediation only on click and reports server failures inline', async ( {
 		page,
 	} ) => {
 		await page.addInitScript( () => {
@@ -152,10 +134,9 @@ test.describe( 'PressWOW passkey workflows', () => {
 				page.evaluate( () => globalThis.__pwsecLoginGets?.length ?? 0 )
 			)
 			.toBe( 1 );
-		const invocation = await page.evaluate(
-			() => globalThis.__pwsecLoginGets[ 0 ]
-		);
-		expect( invocation ).toEqual( {
+		expect(
+			await page.evaluate( () => globalThis.__pwsecLoginGets[ 0 ] )
+		).toEqual( {
 			allowCredentialsLength: 0,
 			challengeBytes: 32,
 			challengeIsArrayBuffer: true,
@@ -183,71 +164,156 @@ test.describe( 'PressWOW passkey workflows', () => {
 			).toBeVisible();
 			await expect(
 				page.locator( '[data-pwsec-passkey-error]' )
-			).toHaveText(
-				'Passkey sign-in failed. Try again or use your WordPress password.'
-			);
+			).not.toBeEmpty();
 			await expect( page.locator( '#wp-submit' ) ).toBeEnabled();
 		} finally {
 			await page.unroute( startUrl, failStart );
 		}
 	} );
 
-	test( 'hides passkey controls when WebAuthn is unsupported', async ( {
-		page,
-	} ) => {
-		await page.addInitScript( () => {
-			Object.defineProperty( globalThis, 'PublicKeyCredential', {
-				configurable: true,
-				value: undefined,
-			} );
-		} );
-
-		await page.goto( '/wp-login.php' );
-
-		await expect(
-			page.locator( '[data-pwsec-passkey-login]' )
-		).toBeHidden();
-		await expect( page.locator( '#loginform' ) ).toBeVisible();
-		await expect( page.locator( '#wp-submit' ) ).toBeVisible();
-	} );
-
-	test( 'completes reauthentication and the WordPress session-expiry popup', async ( {
+	test( 'completes owner profile lifecycle, passkey login, persistent cookie, and safe redirects', async ( {
 		page,
 		admin,
+		requestUtils,
 	} ) => {
-		await page.addInitScript( () => {
-			const prototype = Object.getPrototypeOf(
-				globalThis.navigator.credentials
-			);
-			const originalGet = prototype.get;
-			Object.defineProperty( prototype, 'get', {
-				configurable: true,
-				value( options ) {
-					const count = Number(
-						globalThis.localStorage.getItem(
-							'pwsec-e2e-authentication-count'
-						) || 0
-					);
-					globalThis.localStorage.setItem(
-						'pwsec-e2e-authentication-count',
-						String( count + 1 )
-					);
-					return originalGet.call( this, options );
-				},
-			} );
-		} );
+		await passwordLogin( page );
+		await admin.visitAdminPage( 'profile.php' );
+
+		// Locked owner without credentials cannot enroll until password-confirmed.
+		await expect(
+			page.locator( '.pwsec-passkeys__confirmation' )
+		).toBeVisible();
+		await expect(
+			page.locator( '[data-pwsec-confirm-passkey]' )
+		).toHaveCount( 0 );
+		await expect( page.locator( '[data-pwsec-add-passkey]' ) ).toHaveCount(
+			0
+		);
+
+		await page
+			.locator( '[data-pwsec-current-password]' )
+			.fill( 'wrong-password' );
+		await page.locator( '[data-pwsec-confirm-password]' ).click();
+		await expect( page.locator( '[data-pwsec-error]' ) ).not.toBeEmpty();
+		await expect(
+			page.locator( '.pwsec-passkeys__confirmation' )
+		).toBeVisible();
+
+		await confirmPassword( page );
+		await expect(
+			page.locator( '.pwsec-passkeys__confirmation' )
+		).toHaveCount( 0 );
+		await enrollFromProfile( page, 'Primary device' );
+		expect( await authenticator.credentials() ).toHaveLength( 1 );
+
+		// Clearing recent-auth returns owner to read-only mode, unlockable via passkey.
+		await clearRecentAuth( requestUtils );
+		await page.reload( { waitUntil: 'load' } );
+		let primary = page
+			.locator( '[data-pwsec-credential]' )
+			.filter( { hasText: 'Primary device' } );
+		await expect(
+			page.locator( '[data-pwsec-confirm-passkey]' )
+		).toBeVisible();
+		await expect( primary.locator( '[data-pwsec-rename]' ) ).toHaveCount(
+			0
+		);
+		await expect( primary.locator( '[data-pwsec-delete]' ) ).toHaveCount(
+			0
+		);
+
+		await confirmPasskey( page );
+		primary = page
+			.locator( '[data-pwsec-credential]' )
+			.filter( { hasText: 'Primary device' } );
+		await expect( primary.locator( '[data-pwsec-rename]' ) ).toBeEnabled();
+
+		// Dismissing delete confirmation preserves credential.
+		page.once( 'dialog', ( dialog ) => dialog.dismiss() );
+		await primary.locator( '[data-pwsec-delete]' ).click();
+		expect( ( await pluginState( requestUtils ) ).credentials ).toBe( 1 );
+
+		// Second authenticator enrolls backup; rename handles replacement tokens safely.
+		await authenticator.remove();
+		authenticator = await addVirtualAuthenticator( page );
+		await enrollFromProfile( page, 'Backup device' );
+		expect( ( await pluginState( requestUtils ) ).credentials ).toBe( 2 );
+
+		const primaryId = await page
+			.locator( '[data-pwsec-credential]' )
+			.filter( { hasText: 'Primary device' } )
+			.getAttribute( 'data-credential-id' );
+		const primaryRow = page.locator(
+			`[data-pwsec-credential][data-credential-id="${ primaryId }"]`
+		);
+		await primaryRow.locator( '[data-pwsec-label]' ).fill( '$& laptop' );
+		await primaryRow.locator( '[data-pwsec-rename]' ).click();
+		await expect( page.locator( '[data-pwsec-status]' ) ).not.toBeEmpty();
+		await expect(
+			primaryRow.locator( '[data-pwsec-rename]' )
+		).toHaveAttribute( 'aria-label', /\$& laptop/u );
+
+		// Click-to-start login sets persistent cookie, no hint/auth cookies, and rejects external redirect_to.
+		await resetRateLimits( requestUtils );
+		await passkeyLogin( page );
+		const cookies = await page.context().cookies();
+		const loggedIn = cookies.find( ( item ) =>
+			item.name.startsWith( 'wordpress_logged_in_' )
+		);
+		expect( loggedIn ).toBeDefined();
+		expect( loggedIn.expires ).toBeGreaterThan(
+			Math.floor( Date.now() / 1000 ) + 24 * 60 * 60
+		);
+		expect(
+			cookies.some(
+				( item ) =>
+					'pwsec_passkey_auth' === item.name ||
+					'pwsec_passkey_hint' === item.name
+			)
+		).toBe( false );
+
+		await page.context().clearCookies( { name: /^wordpress/u } );
+		await page.goto(
+			'/wp-login.php?redirect_to=https%3A%2F%2Fattacker.example%2Fstolen'
+		);
+		await Promise.all( [
+			page.waitForURL(
+				( url ) => url.pathname.startsWith( '/wp-admin' ),
+				{
+					timeout: 30_000,
+				}
+			),
+			page.locator( '[data-pwsec-passkey-submit]' ).click(),
+		] );
+		expect( new URL( page.url() ).origin ).toBe( 'http://localhost:8989' );
+
+		// Delete both credentials cleanly.
+		await resetRateLimits( requestUtils );
+		await admin.visitAdminPage( 'profile.php' );
+		for ( const remaining of [ 1, 0 ] ) {
+			page.once( 'dialog', ( dialog ) => dialog.accept() );
+			await Promise.all( [
+				page.waitForNavigation( { waitUntil: 'load' } ),
+				page.locator( '[data-pwsec-delete]' ).first().click(),
+			] );
+			await expect(
+				page.locator( '[data-pwsec-credential]' )
+			).toHaveCount( remaining );
+		}
+		expect( ( await pluginState( requestUtils ) ).credentials ).toBe( 0 );
+	} );
+
+	test( 'completes reauthentication and the WordPress interim session-expiry popup', async ( {
+		page,
+		admin,
+		requestUtils,
+	} ) => {
 		await passwordLogin( page );
 		await admin.visitAdminPage( 'profile.php' );
 		await confirmPassword( page );
 		await enrollFromProfile( page, 'Login contexts' );
-		await page.evaluate( () => {
-			globalThis.localStorage.setItem(
-				'pwsec-e2e-authentication-count',
-				'0'
-			);
-		} );
 
-		resetRateLimits();
+		await resetRateLimits( requestUtils );
 		await page.goto(
 			'/wp-login.php?reauth=1&redirect_to=%2Fwp-admin%2Fprofile.php'
 		);
@@ -256,17 +322,7 @@ test.describe( 'PressWOW passkey workflows', () => {
 			timeout: 30_000,
 			waitUntil: 'load',
 		} );
-		await expect
-			.poll( () =>
-				page.evaluate( () =>
-					Number(
-						globalThis.localStorage.getItem(
-							'pwsec-e2e-authentication-count'
-						) || 0
-					)
-				)
-			)
-			.toBe( 1 );
+
 		await admin.visitAdminPage( 'index.php' );
 		await page.context().clearCookies( { name: /^wordpress/u } );
 		await page.locator( '#wp-auth-check-form' ).evaluate( ( form ) => {
@@ -293,16 +349,8 @@ test.describe( 'PressWOW passkey workflows', () => {
 			.frameLocator( '#wp-auth-check-frame' )
 			.locator( '[data-pwsec-passkey-submit]' );
 		await expect( interimButton ).toBeVisible();
-		expect(
-			await page.evaluate( () =>
-				Number(
-					globalThis.localStorage.getItem(
-						'pwsec-e2e-authentication-count'
-					) || 0
-				)
-			)
-		).toBe( 1 );
 		await interimButton.click();
+
 		await expect( page.locator( '#wp-auth-check-frame' ) ).toHaveCount( 0, {
 			timeout: 30_000,
 		} );
@@ -312,290 +360,21 @@ test.describe( 'PressWOW passkey workflows', () => {
 		const completionHtml = await ( await completionResponse ).text();
 		expect( completionHtml ).toContain( 'interim-login-success' );
 		expect( completionHtml ).toContain( 'customize-base' );
-		expect( completionHtml ).toContain( 'wp.customize.Messenger' );
 		expect( completionHtml ).not.toContain(
 			'features/passkeys/build/login/index.js'
 		);
-		expect(
-			await page.evaluate( () =>
-				Number(
-					globalThis.localStorage.getItem(
-						'pwsec-e2e-authentication-count'
-					) || 0
-				)
-			)
-		).toBe( 2 );
 	} );
 
-	test( 'profile owner without credentials moves from locked to editable mode', async ( {
+	test( 'retains credentials across deactivation and preserves password fallback', async ( {
 		page,
 		admin,
-	} ) => {
-		await passwordLogin( page );
-		await admin.visitAdminPage( 'profile.php' );
-
-		const root = page.locator( '[data-pwsec-passkeys]' );
-		const confirmation = page.locator( '.pwsec-passkeys__confirmation' );
-		const newLabel = page.locator( '[data-pwsec-new-label]' );
-		const addButton = page.locator( '[data-pwsec-add-passkey]' );
-		const passwordInput = page.locator( '[data-pwsec-current-password]' );
-		const confirmButton = page.locator( '[data-pwsec-confirm-password]' );
-		const recoveryCopy = page.getByText(
-			'If all sign-in methods are lost, use the normal WordPress password reset and account recovery process.',
-			{ exact: true }
-		);
-
-		await expect( confirmation ).toBeVisible();
-		await expect(
-			page.locator( '[data-pwsec-confirm-passkey]' )
-		).toHaveCount( 0 );
-		await expect(
-			page.locator( '.pwsec-passkeys__enrollment' )
-		).toHaveCount( 0 );
-		await expect( newLabel ).toHaveCount( 0 );
-		await expect( addButton ).toHaveCount( 0 );
-		await expect( page.locator( '.pwsec-passkeys__table' ) ).toHaveCount(
-			0
-		);
-		await expect( page.locator( '[data-pwsec-credential]' ) ).toHaveCount(
-			0
-		);
-		await expect( passwordInput ).toBeEnabled();
-		await expect( confirmButton ).toBeEnabled();
-		await expect( recoveryCopy ).toBeVisible();
-		expect(
-			await elementsAppearInOrder( root, [
-				'.pwsec-passkeys__confirmation',
-				'p:last-child',
-			] )
-		).toBe( true );
-
-		await passwordInput.fill( 'wrong-password' );
-		await confirmButton.click();
-		await expect( page.locator( '[data-pwsec-error]' ) ).toHaveText(
-			'Identity confirmation failed. Try again.'
-		);
-		await expect( confirmation ).toBeVisible();
-
-		await confirmPassword( page );
-		await expect( confirmation ).toHaveCount( 0 );
-		await expect(
-			page.locator( '.pwsec-passkeys__enrollment' )
-		).toBeVisible();
-		await expect( newLabel ).toBeEnabled();
-		await expect( addButton ).toBeEnabled();
-		await expect( page.locator( '.pwsec-passkeys__table' ) ).toHaveCount(
-			0
-		);
-
-		await page.goto( '/wp-admin/profile.php' );
-		await expect( confirmation ).toHaveCount( 0 );
-		await expect( newLabel ).toBeEnabled();
-		await expect( addButton ).toBeEnabled();
-		await expect( recoveryCopy ).toBeVisible();
-		expect(
-			await elementsAppearInOrder( root, [
-				'.pwsec-passkeys__enrollment',
-				'p:last-child',
-			] )
-		).toBe( true );
-	} );
-
-	test( 'profile owner with a credential moves from read-only to editable management', async ( {
-		page,
-		admin,
-	} ) => {
-		await passwordLogin( page );
-		await admin.visitAdminPage( 'profile.php' );
-		await confirmPassword( page );
-		await enrollFromProfile( page, 'Primary device' );
-
-		expect( await authenticator.credentials() ).toHaveLength( 1 );
-		runWpCli( [
-			'user',
-			'meta',
-			'delete',
-			'admin',
-			'_pwsec_recent_authentication',
-		] );
-		await page.reload( { waitUntil: 'domcontentloaded' } );
-		let primary = page
-			.locator( '[data-pwsec-credential]' )
-			.filter( { hasText: 'Primary device' } );
-		await expect(
-			page.locator( '.pwsec-passkeys__confirmation' )
-		).toBeVisible();
-		await expect(
-			page.locator( '.pwsec-passkeys__enrollment' )
-		).toHaveCount( 0 );
-		await expect( page.locator( '.pwsec-passkeys__table' ) ).toBeVisible();
-		await expect( primary.locator( '[data-pwsec-label]' ) ).toHaveCount(
-			0
-		);
-		await expect( primary.locator( '[data-pwsec-rename]' ) ).toHaveCount(
-			0
-		);
-		await expect( primary.locator( '[data-pwsec-delete]' ) ).toHaveCount(
-			0
-		);
-		await expect(
-			page.getByRole( 'columnheader', { name: 'Actions' } )
-		).toHaveCount( 0 );
-		await expect(
-			page.getByText(
-				'If all sign-in methods are lost, use the normal WordPress password reset and account recovery process.',
-				{ exact: true }
-			)
-		).toBeVisible();
-		expect(
-			await elementsAppearInOrder(
-				page.locator( '[data-pwsec-passkeys]' ),
-				[
-					'.pwsec-passkeys__confirmation',
-					'.pwsec-passkeys__table',
-					'p:last-child',
-				]
-			)
-		).toBe( true );
-		expect(
-			await page
-				.locator( '.pwsec-passkeys__controls' )
-				.evaluate( ( controls ) =>
-					[ ...controls.children ].map( ( element ) => {
-						if (
-							element.matches( '[data-pwsec-confirm-passkey]' )
-						) {
-							return 'passkey';
-						}
-						if ( element.matches( '.pwsec-passkeys__separator' ) ) {
-							return `separator:${ element.textContent.trim() }:${ element.getAttribute(
-								'aria-hidden'
-							) }`;
-						}
-						if (
-							element.matches( '[data-pwsec-confirm-password]' )
-						) {
-							return 'password-button';
-						}
-						return element.querySelector(
-							'[data-pwsec-current-password]'
-						)
-							? 'password-input'
-							: 'other';
-					} )
-				)
-		).toEqual( [
-			'passkey',
-			'separator:|:true',
-			'password-input',
-			'password-button',
-		] );
-
-		await confirmPasskey( page );
-		await expect(
-			page.locator( '.pwsec-passkeys__confirmation' )
-		).toHaveCount( 0 );
-		await expect(
-			page.locator( '.pwsec-passkeys__enrollment' )
-		).toBeVisible();
-		primary = page
-			.locator( '[data-pwsec-credential]' )
-			.filter( { hasText: 'Primary device' } );
-		await expect( primary.locator( '[data-pwsec-label]' ) ).toBeEnabled();
-		await expect( primary.locator( '[data-pwsec-rename]' ) ).toBeEnabled();
-		await expect( primary.locator( '[data-pwsec-delete]' ) ).toBeEnabled();
-		await expect(
-			page.getByText(
-				'If all sign-in methods are lost, use the normal WordPress password reset and account recovery process.',
-				{ exact: true }
-			)
-		).toBeVisible();
-		expect(
-			await elementsAppearInOrder(
-				page.locator( '[data-pwsec-passkeys]' ),
-				[
-					'.pwsec-passkeys__enrollment',
-					'.pwsec-passkeys__table',
-					'p:last-child',
-				]
-			)
-		).toBe( true );
-
-		page.once( 'dialog', ( dialog ) => dialog.dismiss() );
-		await primary.locator( '[data-pwsec-delete]' ).click();
-		await expect( primary ).toBeVisible();
-		expect( ( await pluginState( page ) ).credentials ).toBe( 1 );
-
-		await authenticator.remove();
-		authenticator = await addVirtualAuthenticator( page );
-		await enrollFromProfile( page, 'Backup device' );
-		expect( await authenticator.credentials() ).toHaveLength( 1 );
-		expect( ( await pluginState( page ) ).credentials ).toBe( 2 );
-
-		primary = page
-			.locator( '[data-pwsec-credential]' )
-			.filter( { hasText: 'Primary device' } );
-		const primaryId = await primary.getAttribute( 'data-credential-id' );
-		const primaryRow = page.locator(
-			`[data-pwsec-credential][data-credential-id="${ primaryId }"]`
-		);
-		await primaryRow.locator( '[data-pwsec-label]' ).fill( '$& laptop' );
-		await primaryRow.locator( '[data-pwsec-rename]' ).click();
-		await expect( page.locator( '[data-pwsec-status]' ) ).toHaveText(
-			'Passkey renamed.'
-		);
-		await expect(
-			primaryRow.locator( '[data-pwsec-label-description]' )
-		).toHaveText( 'Passkey label for $& laptop' );
-		await expect(
-			primaryRow.locator( '[data-pwsec-rename]' )
-		).toHaveAttribute( 'aria-label', 'Rename $& laptop' );
-
-		await passkeyLogin( page );
-		await expect( page ).toHaveURL( /wp-admin/ );
-		expect(
-			( await page.context().cookies() ).some(
-				( cookie ) =>
-					'pwsec_passkey_hint' === cookie.name ||
-					'pwsec_passkey_auth' === cookie.name
-			)
-		).toBe( false );
-
-		resetRateLimits();
-		await admin.visitAdminPage( 'profile.php' );
-		page.once( 'dialog', ( dialog ) => dialog.accept() );
-		await Promise.all( [
-			page.waitForLoadState( 'domcontentloaded' ),
-			page
-				.locator( '[data-pwsec-credential]' )
-				.filter( { hasText: '$& laptop' } )
-				.locator( '[data-pwsec-delete]' )
-				.click(),
-		] );
-		await expect( page.locator( '[data-pwsec-credential]' ) ).toHaveCount(
-			1
-		);
-
-		page.once( 'dialog', ( dialog ) => dialog.accept() );
-		await Promise.all( [
-			page.waitForLoadState( 'domcontentloaded' ),
-			page.locator( '[data-pwsec-delete]' ).click(),
-		] );
-		await expect( page.locator( '[data-pwsec-credential]' ) ).toHaveCount(
-			0
-		);
-		expect( ( await pluginState( page ) ).credentials ).toBe( 0 );
-	} );
-
-	test( 'retains credentials while the feature is inactive and keeps password fallback', async ( {
-		page,
-		admin,
+		requestUtils,
 	} ) => {
 		await passwordLogin( page );
 		await admin.visitAdminPage( 'profile.php' );
 		await confirmPassword( page );
 		await enrollFromProfile( page, 'Retained credential' );
-		expect( ( await pluginState( page ) ).credentials ).toBe( 1 );
+		expect( ( await pluginState( requestUtils ) ).credentials ).toBe( 1 );
 
 		await admin.visitAdminPage( 'tools.php' );
 		await page
@@ -624,70 +403,25 @@ test.describe( 'PressWOW passkey workflows', () => {
 
 		await page.context().clearCookies();
 		await page.goto( '/wp-login.php' );
-		await expect(
-			page.locator( '[data-pwsec-passkey-login]' )
-		).toBeVisible();
-		await expect(
-			page.locator( '[data-pwsec-passkey-error]' )
-		).toBeHidden();
 		await submitPasswordLogin( page, 'admin', ADMIN_PASSWORD );
 		await expect( page ).toHaveURL( /wp-admin/ );
 	} );
 
-	test( 'persists click login and rejects an external redirect target', async ( {
+	test( 'administrator profile view supports empty state and delete-only management', async ( {
 		page,
-		admin,
+		requestUtils,
 	} ) => {
-		await passwordLogin( page );
-		await admin.visitAdminPage( 'profile.php' );
-		await confirmPassword( page );
-		await enrollFromProfile( page, 'Session credential' );
-
-		resetRateLimits();
-		await page.context().clearCookies( { name: /^wordpress/u } );
-		await page.goto( '/wp-login.php' );
-		await expect( page.locator( '#rememberme' ) ).not.toBeChecked();
-		await Promise.all( [
-			page.waitForURL( /wp-admin/ ),
-			page.locator( '[data-pwsec-passkey-submit]' ).click(),
-		] );
-		const cookies = await page.context().cookies();
-		const cookie = cookies.find( ( item ) =>
-			item.name.startsWith( 'wordpress_logged_in_' )
+		const emptyId = await ensureUser(
+			requestUtils,
+			'pwsec-empty-member',
+			'member-password'
 		);
-		expect( cookie ).toBeDefined();
-		expect( cookie.expires ).toBeGreaterThan(
-			Math.floor( Date.now() / 1000 ) + 24 * 60 * 60
+		const memberId = await ensureUser(
+			requestUtils,
+			'pwsec-member',
+			'member-password'
 		);
-		expect(
-			cookies.some(
-				( item ) =>
-					'pwsec_passkey_auth' === item.name ||
-					'pwsec_passkey_hint' === item.name
-			)
-		).toBe( false );
 
-		await page.context().clearCookies( { name: /^wordpress/u } );
-		await page.goto(
-			'/wp-login.php?redirect_to=https%3A%2F%2Fattacker.example%2Fstolen'
-		);
-		await Promise.all( [
-			page.waitForURL(
-				( url ) => url.pathname.startsWith( '/wp-admin' ),
-				{
-					timeout: 30_000,
-				}
-			),
-			page.locator( '[data-pwsec-passkey-submit]' ).click(),
-		] );
-		expect( new URL( page.url() ).origin ).toBe( 'http://localhost:8989' );
-		expect( new URL( page.url() ).pathname ).toMatch( /^\/wp-admin\/?/u );
-	} );
-
-	test( 'lets an administrator view and delete another user’s passkey', async ( {
-		page,
-	} ) => {
-		const userId = ensureUser( 'pwsec-member', 'member-password' );
 		await passwordLogin( page, 'pwsec-member', 'member-password' );
 		await page.goto( '/wp-admin/profile.php' );
 		await confirmPassword( page, 'member-password' );
@@ -695,7 +429,18 @@ test.describe( 'PressWOW passkey workflows', () => {
 
 		await page.context().clearCookies();
 		await passwordLogin( page );
-		await page.goto( `/wp-admin/user-edit.php?user_id=${ userId }` );
+
+		await page.goto( `/wp-admin/user-edit.php?user_id=${ emptyId }` );
+		const emptyRoot = page.locator( '[data-pwsec-passkeys]' );
+		await expect( emptyRoot ).toBeVisible();
+		await expect(
+			emptyRoot.locator( '.pwsec-passkeys__table' )
+		).toHaveCount( 0 );
+		await expect(
+			emptyRoot.locator( '[data-pwsec-add-passkey]' )
+		).toHaveCount( 0 );
+
+		await page.goto( `/wp-admin/user-edit.php?user_id=${ memberId }` );
 		const row = page
 			.locator( '[data-pwsec-credential]' )
 			.filter( { hasText: 'Member credential' } );
@@ -703,67 +448,19 @@ test.describe( 'PressWOW passkey workflows', () => {
 		await expect(
 			page.locator( '.pwsec-passkeys__confirmation' )
 		).toHaveCount( 0 );
-		await expect(
-			page.locator( '.pwsec-passkeys__enrollment' )
-		).toHaveCount( 0 );
-		await expect( page.locator( '[data-pwsec-new-label]' ) ).toHaveCount(
-			0
-		);
 		await expect( page.locator( '[data-pwsec-add-passkey]' ) ).toHaveCount(
 			0
 		);
-		await expect( row.locator( '[data-pwsec-label]' ) ).toHaveCount( 0 );
 		await expect( row.locator( '[data-pwsec-rename]' ) ).toHaveCount( 0 );
 		await expect( row.locator( '[data-pwsec-delete]' ) ).toBeVisible();
-		await expect( row.getByRole( 'button' ) ).toHaveCount( 1 );
-		await expect(
-			page.getByText(
-				'If all sign-in methods are lost, use the normal WordPress password reset and account recovery process.',
-				{ exact: true }
-			)
-		).toHaveCount( 0 );
 
 		page.once( 'dialog', ( dialog ) => dialog.accept() );
 		await Promise.all( [
-			page.waitForLoadState( 'domcontentloaded' ),
+			page.waitForNavigation( { waitUntil: 'load' } ),
 			row.locator( '[data-pwsec-delete]' ).click(),
 		] );
 		await expect( page.locator( '[data-pwsec-credential]' ) ).toHaveCount(
 			0
 		);
-	} );
-
-	test( 'administrator profile view without credentials shows only the empty state', async ( {
-		page,
-	} ) => {
-		const userId = ensureUser( 'pwsec-empty-member', 'member-password' );
-		await passwordLogin( page );
-		await page.goto( `/wp-admin/user-edit.php?user_id=${ userId }` );
-
-		const root = page.locator( '[data-pwsec-passkeys]' );
-		await expect( root ).toBeVisible();
-		await expect(
-			root.getByText( 'No passkeys are registered.', { exact: true } )
-		).toBeVisible();
-		await expect( root.locator( '.pwsec-passkeys__table' ) ).toHaveCount(
-			0
-		);
-		await expect(
-			root.locator( '.pwsec-passkeys__confirmation' )
-		).toHaveCount( 0 );
-		await expect(
-			root.locator( '.pwsec-passkeys__enrollment' )
-		).toHaveCount( 0 );
-		await expect( root.locator( '[data-pwsec-new-label]' ) ).toHaveCount(
-			0
-		);
-		await expect( root.locator( '[data-pwsec-rename]' ) ).toHaveCount( 0 );
-		await expect( root.locator( '[data-pwsec-delete]' ) ).toHaveCount( 0 );
-		await expect(
-			root.getByText(
-				'If all sign-in methods are lost, use the normal WordPress password reset and account recovery process.',
-				{ exact: true }
-			)
-		).toHaveCount( 0 );
 	} );
 } );

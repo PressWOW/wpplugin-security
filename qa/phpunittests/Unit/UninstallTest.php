@@ -132,7 +132,7 @@ PHP;
 			self::assertSame( 102, $result['visited_last'] );
 			self::assertTrue( $result['stack_empty'] );
 			self::assertSame( 'wp_', $result['restored_prefix'] );
-			self::assertSame( 102 * 6, $result['unsched_count'] );
+			self::assertSame( 102 * 2, $result['unsched_count'] );
 			self::assertTrue( $result['has_site102_hook'] );
 			self::assertTrue( $result['has_site102_tbl'] );
 			self::assertTrue( $result['has_site102_opt'] );

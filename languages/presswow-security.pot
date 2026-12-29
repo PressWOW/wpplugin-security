@@ -1,5 +1,5 @@
-# Copyright (C) 2026 PressWOW
-# This file is distributed under the Proprietary.
+# Copyright (C) 2026 Stefanie Hetjens
+# This file is distributed under the MIT.
 msgid ""
 msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
@@ -8,15 +8,15 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-07T13:38:58+00:00\n"
-"Project-Id-Version: PressWOW Security & Privacy 0.10.0\n"
+"POT-Creation-Date: 2026-12-29T17:38:00+00:00\n"
+"Project-Id-Version: PressWOW Security & Privacy 1.1.0\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/presswow-security\n"
 "X-Domain: presswow-security\n"
 "X-Generator: WP-CLI 3.0.1\n"
 
 #. Plugin Name of the plugin
 #: presswow-security.php:3
-#: src/Abilities/Category_Registrar.php:27
+#: src/Plugin.php:78
 msgid "PressWOW Security & Privacy"
 msgstr ""
 
@@ -40,40 +40,44 @@ msgstr ""
 msgid "https://presswow.com"
 msgstr ""
 
-#: features/maintenance-mode/src/Abilities.php:31
+#: features/maintenance-mode/src/Feature.php:77
 msgid "Get Maintenance Status"
 msgstr ""
 
-#: features/maintenance-mode/src/Abilities.php:32
+#: features/maintenance-mode/src/Feature.php:78
 msgid "Returns whether Maintenance Mode is enabled along with notice text, Retry-After duration, and bypass parameter."
 msgstr ""
 
-#: features/maintenance-mode/src/Admin_Bar_Notice.php:30
+#: features/maintenance-mode/src/Feature.php:59
 msgid "Maintenance Mode"
 msgstr ""
 
-#: features/maintenance-mode/src/Admin_Bar_Notice.php:38
+#: features/maintenance-mode/src/Feature.php:67
 msgid "Open Bypass URL"
 msgstr ""
 
-#: features/maintenance-mode/src/Maintenance_Controller.php:69
+#: features/maintenance-mode/src/Maintenance_Controller.php:71
 msgid "Maintenance"
 msgstr ""
 
-#: features/passkeys/src/Feature.php:40
+#: features/passkeys/src/Feature.php:304
 msgid "Passkeys are unavailable because this site does not have a valid secure WebAuthn hostname and origin."
 msgstr ""
 
-#: features/passkeys/src/Feature.php:50
+#: features/passkeys/src/Feature.php:305
 msgid "Passkeys could not initialize. Review the site error log or reinstall the plugin from an official release package."
 msgstr ""
 
-#: features/passkeys/src/Login_Page.php:40
+#: features/passkeys/src/Login_Page.php:35
 msgid "Sign in with passkey"
 msgstr ""
 
-#: features/passkeys/src/Login_Page.php:66
+#: features/passkeys/src/Login_Page.php:61
 msgid "Passkey sign-in failed. Try again or use your WordPress password."
+msgstr ""
+
+#: features/passkeys/src/Login_Page.php:83
+msgid "You have logged in successfully."
 msgstr ""
 
 #: features/passkeys/src/Profile_Page.php:52
@@ -265,46 +269,44 @@ msgstr ""
 msgid "If all sign-in methods are lost, use the normal WordPress password reset and account recovery process."
 msgstr ""
 
-#: features/secret-preview-link/src/Abilities.php:33
+#: features/secret-preview-link/src/Endpoints.php:72
 msgid "Get Preview Link"
 msgstr ""
 
-#: features/secret-preview-link/src/Abilities.php:34
+#: features/secret-preview-link/src/Endpoints.php:73
 msgid "Generates a signed tokenized secret preview URL for an editable post or page."
 msgstr ""
 
-#: features/secret-preview-link/src/Abilities.php:44
+#: features/secret-preview-link/src/Endpoints.php:83
 msgid "Target post ID."
 msgstr ""
 
-#: features/secret-preview-link/src/Abilities.php:95
-#: features/secret-preview-link/src/REST/Controller.php:66
+#: features/secret-preview-link/src/Endpoints.php:128
 msgid "The requested content was not found."
 msgstr ""
 
-#: features/secret-preview-link/src/Entity_Actions.php:58
+#: features/secret-preview-link/src/Feature.php:57
 msgid "Copy Secret Preview Link"
 msgstr ""
 
-#: features/secret-preview-link/src/REST/Controller.php:53
+#: features/secret-preview-link/src/Endpoints.php:58
 msgid "You are not allowed to create a preview link for this content."
 msgstr ""
 
-#: presswow-security.php:72
-#: presswow-security.php:165
+#: presswow-security.php:57
+#: presswow-security.php:74
 msgid "PressWOW Security & Privacy does not support WordPress Multisite."
 msgstr ""
 
-#: presswow-security.php:130
-#: src/Generated/Plugin_Kernel.php:214
+#: src/Generated/Plugin_Kernel.php:231
 msgid "PressWOW Security & Privacy could not load its isolated production dependencies. Reinstall the plugin from an official release package."
 msgstr ""
 
-#: presswow-security.php:166
+#: presswow-security.php:75
 msgid "Plugin activation failed"
 msgstr ""
 
-#: src/Abilities/Category_Registrar.php:28
+#: src/Plugin.php:79
 msgid "Abilities exposed by active PressWOW Security & Privacy features."
 msgstr ""
 
@@ -377,20 +379,18 @@ msgstr ""
 msgid "PressWOW Security & Privacy requires WordPress %s or higher."
 msgstr ""
 
-#: features/secret-preview-link/assets/js/entity-actions.js:37
-msgid "Secret preview link copied to clipboard."
-msgstr ""
-
-#: features/secret-preview-link/src/js/editor/index.js:26
-#: features/secret-preview-link/src/js/editor/index.js:41
+#: features/secret-preview-link/src/js/editor/index.js:28
+#: features/secret-preview-link/src/js/editor/index.js:42
 msgid "Save the post first to generate a preview link."
 msgstr ""
 
-#: features/secret-preview-link/src/js/editor/index.js:45
+#: features/secret-preview-link/assets/js/entity-actions.js:44
+#: features/secret-preview-link/src/js/editor/index.js:46
 msgid "Could not generate preview link."
 msgstr ""
 
-#: features/secret-preview-link/src/js/editor/index.js:63
+#: features/secret-preview-link/assets/js/entity-actions.js:34
+#: features/secret-preview-link/src/js/editor/index.js:61
 msgid "Preview link copied to clipboard."
 msgstr ""
 

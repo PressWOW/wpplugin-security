@@ -27,7 +27,7 @@ final class Generated_Registry_Test extends TestCase {
 			$expected[ $feature['slug'] ] = $feature;
 		}
 
-		self::assertCount( 3, $registry );
+		self::assertNotEmpty( $registry );
 		self::assertSame( $expected, $registry );
 	}
 }

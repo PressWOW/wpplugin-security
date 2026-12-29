@@ -1,66 +1,34 @@
 import '../../css/profile.css';
 
 import {
+	bootOnReady,
+	defaultRuntime,
 	isWebAuthnAuthenticationAvailable,
 	isWebAuthnRegistrationAvailable,
 	parseCreationOptions,
 	parseRequestOptions,
+	parseSameOriginUrl,
 	requestJson,
 	serializeCredential,
 } from '../shared/webauthn';
 
-function defaultRuntime() {
-	return {
-		document: globalThis.document,
-		location: globalThis.location,
-		fetch: ( ...args ) => globalThis.fetch( ...args ),
-		credentials: globalThis.navigator?.credentials,
-		credentialApi: globalThis.PublicKeyCredential,
-		// eslint-disable-next-line no-alert -- Destructive credential deletion requires explicit browser confirmation.
-		confirm: ( message ) => globalThis.confirm( message ),
-		reload: () => globalThis.location.reload(),
-	};
-}
+const ROUTE_BASE = '/pwsec/v1/passkeys/';
 
 export function resolveProfileRestRoot( value, location ) {
-	if ( typeof value !== 'string' || value.length === 0 ) {
+	const target = parseSameOriginUrl( value, location );
+	if ( ! target || target.hash !== '' ) {
 		return null;
 	}
-
-	let target;
-	try {
-		target = new URL( value, location.href );
-	} catch {
-		return null;
-	}
-
-	if (
-		target.origin !== location.origin ||
-		! [ 'http:', 'https:' ].includes( target.protocol ) ||
-		target.username !== '' ||
-		target.password !== '' ||
-		target.hash !== ''
-	) {
-		return null;
-	}
-
-	const routeBase = '/pwsec/v1/passkeys/';
 	const restRoute = target.searchParams.get( 'rest_route' );
 	if ( restRoute !== null ) {
-		if (
-			restRoute !== routeBase ||
-			[ ...target.searchParams.keys() ].length !== 1
-		) {
-			return null;
-		}
-	} else if (
-		target.search !== '' ||
-		! target.pathname.endsWith( routeBase )
-	) {
-		return null;
+		return restRoute === ROUTE_BASE &&
+			[ ...target.searchParams.keys() ].length === 1
+			? target.href
+			: null;
 	}
-
-	return target.href;
+	return target.search === '' && target.pathname.endsWith( ROUTE_BASE )
+		? target.href
+		: null;
 }
 
 function numericRecordId( row ) {
@@ -73,46 +41,49 @@ function numericRecordId( row ) {
 
 function updateCredentialLabels( row, label, config ) {
 	const input = row.querySelector( '[data-pwsec-label]' );
-	const accessibleName = label || config.unlabelled;
+	const name = label || config.unlabelled;
+	const fmt = ( tpl ) => tpl.replace( '%s', () => name );
 	if ( input ) {
 		input.value = label;
 	}
-
-	const description = row.querySelector( '[data-pwsec-label-description]' );
-	if ( description ) {
-		description.textContent = config.labelAccessible.replace(
-			'%s',
-			() => accessibleName
-		);
+	const desc = row.querySelector( '[data-pwsec-label-description]' );
+	if ( desc ) {
+		desc.textContent = fmt( config.labelAccessible );
 	}
 	row.querySelector( '[data-pwsec-rename]' )?.setAttribute(
 		'aria-label',
-		config.renameAccessible.replace( '%s', () => accessibleName )
+		fmt( config.renameAccessible )
 	);
 	row.querySelector( '[data-pwsec-delete]' )?.setAttribute(
 		'aria-label',
-		config.deleteAccessible.replace( '%s', () => accessibleName )
+		fmt( config.deleteAccessible )
 	);
 }
 
 export function initializeProfile( config, suppliedRuntime = {} ) {
-	const runtime = { ...defaultRuntime(), ...suppliedRuntime };
+	const runtime = {
+		...defaultRuntime( {
+			// eslint-disable-next-line no-alert -- Destructive credential deletion requires explicit browser confirmation.
+			confirm: ( message ) => globalThis.confirm( message ),
+			reload: () => globalThis.location.reload(),
+		} ),
+		...suppliedRuntime,
+	};
 	const root = runtime.document.querySelector( '[data-pwsec-passkeys]' );
 	if ( ! root ) {
 		return {};
 	}
 
-	const status = root.querySelector( '[data-pwsec-status]' );
-	const error = root.querySelector( '[data-pwsec-error]' );
-
+	const statusEl = root.querySelector( '[data-pwsec-status]' );
+	const errorEl = root.querySelector( '[data-pwsec-error]' );
 	const setStatus = ( message = '' ) => {
-		if ( status ) {
-			status.textContent = message;
+		if ( statusEl ) {
+			statusEl.textContent = message;
 		}
 	};
 	const setError = ( message = '' ) => {
-		if ( error ) {
-			error.textContent = message;
+		if ( errorEl ) {
+			errorEl.textContent = message;
 		}
 	};
 
@@ -127,23 +98,21 @@ export function initializeProfile( config, suppliedRuntime = {} ) {
 
 	const passwordInput = root.querySelector( '[data-pwsec-current-password]' );
 	const newLabelInput = root.querySelector( '[data-pwsec-new-label]' );
-
-	const apiRequest = ( path, body ) =>
+	const api = ( path, body ) =>
 		requestJson( runtime.fetch, restRoot + path, body, {
 			'X-WP-Nonce': root.dataset.restNonce,
 		} );
 
-	const pendingActions = new WeakSet();
+	const pending = new WeakSet();
 	const runPending = async ( button, failureMessage, action ) => {
-		if ( button && pendingActions.has( button ) ) {
+		if ( button && pending.has( button ) ) {
 			return;
 		}
 		if ( button ) {
-			pendingActions.add( button );
+			pending.add( button );
 			button.disabled = true;
 		}
 		setError();
-
 		try {
 			await action();
 		} catch {
@@ -151,180 +120,161 @@ export function initializeProfile( config, suppliedRuntime = {} ) {
 			setError( failureMessage || config.genericError );
 		} finally {
 			if ( button ) {
-				pendingActions.delete( button );
+				pending.delete( button );
 				button.disabled = false;
 			}
 		}
 	};
 
-	const confirmPassword = ( button ) =>
-		runPending( button, config.confirmError, async () => {
-			const currentPassword = passwordInput?.value || '';
-			if ( passwordInput ) {
-				passwordInput.value = '';
-			}
-			await apiRequest( 'recent-authentication/password', {
-				password: currentPassword,
-			} );
-			runtime.reload();
-		} );
-
-	const confirmPasskey = ( button ) =>
-		runPending( button, config.confirmError, async () => {
+	const runCeremony = ( button, opts ) =>
+		runPending( button, opts.error, async () => {
 			if (
-				! isWebAuthnAuthenticationAvailable(
-					runtime.credentials,
-					runtime.credentialApi
-				)
+				! opts.available( runtime.credentials, runtime.credentialApi )
 			) {
 				setStatus();
 				setError( config.unsupported );
 				return;
 			}
 			setStatus( config.waiting );
-			const started = await apiRequest(
-				'recent-authentication/passkey/start',
-				{}
-			);
-			const credential = await runtime.credentials.get( {
-				publicKey: parseRequestOptions( started.options ),
-				mediation: 'required',
-			} );
+			const started = await api( opts.start, opts.body );
+			const credential = await opts.invoke( started.options );
 			if ( ! credential ) {
 				throw new Error( 'Passkey request failed.' );
 			}
-			await apiRequest( 'recent-authentication/passkey/finish', {
+			await api( opts.finish, {
 				token: started.token,
 				response: serializeCredential( credential ),
 			} );
-			runtime.reload();
-		} );
-
-	const addPasskey = ( button ) =>
-		runPending( button, config.addError, async () => {
-			if (
-				! isWebAuthnRegistrationAvailable(
-					runtime.credentials,
-					runtime.credentialApi
-				)
-			) {
-				setStatus();
-				setError( config.unsupported );
-				return;
+			if ( opts.status ) {
+				setStatus( opts.status );
 			}
-			setStatus( config.waiting );
-			const started = await apiRequest( 'registration/start', {
-				label: newLabelInput?.value || '',
-			} );
-			const credential = await runtime.credentials.create( {
-				publicKey: parseCreationOptions( started.options ),
-			} );
-			if ( ! credential ) {
-				throw new Error( 'Passkey request failed.' );
-			}
-			await apiRequest( 'registration/finish', {
-				token: started.token,
-				response: serializeCredential( credential ),
-			} );
-			setStatus( config.added );
 			runtime.reload();
 		} );
-
-	const renameCredential = ( button, row ) =>
-		runPending( button, config.renameError, async () => {
-			const recordId = numericRecordId( row );
-			const label = (
-				row.querySelector( '[data-pwsec-label]' )?.value || ''
-			).trim();
-			await apiRequest(
-				`credentials/${ root.dataset.userId }/${ recordId }/rename`,
-				{ label }
-			);
-			updateCredentialLabels( row, label, config );
-			setStatus( config.renamed );
-		} );
-
-	const deleteCredential = async ( button, row ) => {
-		if ( ! runtime.confirm( config.deleteConfirm ) ) {
-			return;
-		}
-		const deleteError =
-			root.dataset.owner === 'true'
-				? config.deleteError
-				: config.adminDeleteError;
-		await runPending( button, deleteError, async () => {
-			const recordId = numericRecordId( row );
-			await apiRequest(
-				`credentials/${ root.dataset.userId }/${ recordId }/delete`,
-				{}
-			);
-			setStatus( config.deleted );
-			runtime.reload();
-		} );
-	};
 
 	const actions = {
-		confirmPassword,
-		confirmPasskey,
-		addPasskey,
-		renameCredential,
-		deleteCredential,
+		confirmPassword: ( button ) =>
+			runPending( button, config.confirmError, async () => {
+				const password = passwordInput?.value || '';
+				if ( passwordInput ) {
+					passwordInput.value = '';
+				}
+				await api( 'recent-authentication/password', { password } );
+				runtime.reload();
+			} ),
+		confirmPasskey: ( button ) =>
+			runCeremony( button, {
+				available: isWebAuthnAuthenticationAvailable,
+				start: 'recent-authentication/passkey/start',
+				body: {},
+				finish: 'recent-authentication/passkey/finish',
+				error: config.confirmError,
+				invoke: ( options ) =>
+					runtime.credentials.get( {
+						publicKey: parseRequestOptions( options ),
+						mediation: 'required',
+					} ),
+			} ),
+		addPasskey: ( button ) =>
+			runCeremony( button, {
+				available: isWebAuthnRegistrationAvailable,
+				start: 'registration/start',
+				body: { label: newLabelInput?.value || '' },
+				finish: 'registration/finish',
+				error: config.addError,
+				status: config.added,
+				invoke: ( options ) =>
+					runtime.credentials.create( {
+						publicKey: parseCreationOptions( options ),
+					} ),
+			} ),
+		renameCredential: ( button, row ) =>
+			runPending( button, config.renameError, async () => {
+				const id = numericRecordId( row );
+				const label = (
+					row.querySelector( '[data-pwsec-label]' )?.value || ''
+				).trim();
+				await api(
+					`credentials/${ root.dataset.userId }/${ id }/rename`,
+					{ label }
+				);
+				updateCredentialLabels( row, label, config );
+				setStatus( config.renamed );
+			} ),
+		deleteCredential: async ( button, row ) => {
+			if ( ! runtime.confirm( config.deleteConfirm ) ) {
+				return;
+			}
+			const err =
+				root.dataset.owner === 'true'
+					? config.deleteError
+					: config.adminDeleteError;
+			await runPending( button, err, async () => {
+				await api(
+					`credentials/${ root.dataset.userId }/${ numericRecordId( row ) }/delete`,
+					{}
+				);
+				setStatus( config.deleted );
+				runtime.reload();
+			} );
+		},
 	};
 
-	root.querySelector( '[data-pwsec-confirm-password]' )?.addEventListener(
-		'click',
-		( event ) => actions.confirmPassword( event.currentTarget )
-	);
-	root.querySelector( '[data-pwsec-confirm-passkey]' )?.addEventListener(
-		'click',
-		( event ) => actions.confirmPasskey( event.currentTarget )
-	);
-	root.querySelector( '[data-pwsec-add-passkey]' )?.addEventListener(
-		'click',
-		( event ) => actions.addPasskey( event.currentTarget )
-	);
-	passwordInput?.addEventListener( 'keydown', ( event ) => {
-		if ( event.key === 'Enter' ) {
+	const clickHandlers = [
+		[
+			'[data-pwsec-confirm-password]',
+			( b ) => actions.confirmPassword( b ),
+		],
+		[
+			'[data-pwsec-confirm-passkey]',
+			( b ) => actions.confirmPasskey( b ),
+		],
+		[ '[data-pwsec-add-passkey]', ( b ) => actions.addPasskey( b ) ],
+		[
+			'[data-pwsec-rename]',
+			( b ) =>
+				actions.renameCredential(
+					b,
+					b.closest( '[data-pwsec-credential]' )
+				),
+		],
+		[
+			'[data-pwsec-delete]',
+			( b ) =>
+				actions.deleteCredential(
+					b,
+					b.closest( '[data-pwsec-credential]' )
+				),
+		],
+	];
+
+	root.addEventListener( 'click', ( event ) => {
+		const button = event.target?.closest?.( 'button' );
+		if ( ! button || ! root.contains( button ) ) {
+			return;
+		}
+		clickHandlers.find( ( [ sel ] ) => button.matches( sel ) )?.[ 1 ](
+			button
+		);
+	} );
+
+	root.addEventListener( 'keydown', ( event ) => {
+		if ( event.key !== 'Enter' ) {
+			return;
+		}
+		if ( event.target === passwordInput ) {
 			event.preventDefault();
 			actions.confirmPassword(
 				root.querySelector( '[data-pwsec-confirm-password]' )
 			);
-		}
-	} );
-	newLabelInput?.addEventListener( 'keydown', ( event ) => {
-		if ( event.key === 'Enter' ) {
+		} else if ( event.target === newLabelInput ) {
 			event.preventDefault();
 			actions.addPasskey(
 				root.querySelector( '[data-pwsec-add-passkey]' )
 			);
 		}
 	} );
-	root.querySelectorAll( '[data-pwsec-credential]' ).forEach( ( row ) => {
-		row.querySelector( '[data-pwsec-rename]' )?.addEventListener(
-			'click',
-			( event ) => actions.renameCredential( event.currentTarget, row )
-		);
-		row.querySelector( '[data-pwsec-delete]' )?.addEventListener(
-			'click',
-			( event ) => actions.deleteCredential( event.currentTarget, row )
-		);
-	} );
 
 	return actions;
 }
 
-function boot() {
-	if ( globalThis.pwsecPasskeyProfile ) {
-		initializeProfile( globalThis.pwsecPasskeyProfile );
-	}
-}
-
-if ( typeof globalThis.document !== 'undefined' ) {
-	if ( globalThis.document.readyState === 'loading' ) {
-		globalThis.document.addEventListener( 'DOMContentLoaded', boot, {
-			once: true,
-		} );
-	} else {
-		boot();
-	}
-}
+bootOnReady( 'pwsecPasskeyProfile', initializeProfile );

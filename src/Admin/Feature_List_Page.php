@@ -1,16 +1,17 @@
 <?php
 /**
  * GENERATED FILE - DO NOT EDIT.
- * Source: scripts/templates/plugin-kernel/Feature_List_Page.security.php.tpl
+ * Source: scripts/templates/plugin-kernel/Feature_List_Page.clean.php.tpl
  * Regenerate with: scripts/sync-plugin-kernel
  */
 /**
  * Feature list section on the core Tools screen.
  *
- * Renders a plugin-list-style feature table with inline settings accordions.
- * The table is printed into the core Tools > Available Tools page via the `tool_box` action
- * so every PressWOW plugin's feature list lives in one predictable place
- * instead of each plugin registering its own admin page.
+ * Renders a plugin-list-style feature table with an inline native settings
+ * accordion for each feature that ships a `settings.json` schema, printed into
+ * the core Tools > Available Tools page via the `tool_box` action so every
+ * PressWOW plugin's feature list lives in one predictable place instead of
+ * each plugin registering its own admin page.
  *
  * @package PressWOW\Security\Admin
  */
@@ -26,8 +27,6 @@ class Feature_List_Page {
 
 	/**
 	 * DOM id of the feature list section and table.
-	 *
-	 * Doubles as the anchor target for the plugin-row "Settings" link.
 	 */
 	private const SECTION_ID = 'pwsec-features';
 
@@ -39,7 +38,7 @@ class Feature_List_Page {
 	 */
 	public function __construct(
 		private Feature_Manager $feature_manager,
-		private Feature_Settings $feature_settings,
+		private Feature_Settings $feature_settings = new Feature_Settings(),
 	) {}
 
 	/**
@@ -49,7 +48,6 @@ class Feature_List_Page {
 	 */
 	public function register_hooks(): void {
 		add_action( 'tool_box', array( $this, 'render_tool_box' ) );
-		add_action( 'admin_init', array( $this->feature_manager, 'migrate_autoload_policy' ), 1 );
 		add_action( 'admin_init', array( $this, 'handle_actions' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_filter( 'plugin_action_links_' . PWSEC_BASENAME, array( $this, 'add_plugin_action_links' ) );
@@ -149,7 +147,7 @@ class Feature_List_Page {
 		$features = $this->feature_manager->get_all_features();
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only settings panel selection.
 		$raw_settings_slug = $_GET['pwsec_settings'] ?? '';
-		$settings_slug     = is_string( $raw_settings_slug ) ? sanitize_key( wp_unslash( $raw_settings_slug ) ) : '';
+		$settings_slug     = is_string( $raw_settings_slug ) ? sanitize_text_field( wp_unslash( $raw_settings_slug ) ) : '';
 
 		?>
 		<div class="pwsec-feature-list-section">
@@ -157,7 +155,13 @@ class Feature_List_Page {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Redirect confirmation notice.
 		$raw_saved = $_GET['pwsec_saved'] ?? '';
 		if ( is_string( $raw_saved ) && '1' === sanitize_key( wp_unslash( $raw_saved ) ) ) {
-			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Settings saved.', 'presswow-security' ) . '</p></div>';
+			wp_admin_notice(
+				esc_html__( 'Settings saved.', 'presswow-security' ),
+				array(
+					'type'        => 'success',
+					'dismissible' => true,
+				)
+			);
 		}
 		?>
 			<h2><?php esc_html_e( 'Security & Privacy Features', 'presswow-security' ); ?></h2>
@@ -198,11 +202,11 @@ class Feature_List_Page {
 	private function render_feature_row( string $slug, array $feature, string $settings_slug ): void {
 		$is_active     = $this->feature_manager->is_active( $slug );
 		$row_classes   = $is_active ? 'active' : 'inactive';
-		$name          = (string) ( $feature['name'] ?? $slug );
-		$version       = (string) ( $feature['version'] ?? '' );
-		$description   = (string) ( $feature['description'] ?? '' );
+		$name          = $feature['name'] ?? $slug;
+		$version       = $feature['version'] ?? '';
+		$description   = $feature['description'] ?? '';
 		$has_settings  = $this->feature_settings->has_settings( $feature );
-		$show_settings = $is_active && $has_settings && $settings_slug === $slug;
+		$show_settings = $settings_slug === $slug;
 
 		?>
 		<tr id="<?php echo esc_attr( $this->get_feature_anchor( $slug ) ); ?>" class="<?php echo esc_attr( $row_classes ); ?>">
@@ -223,10 +227,10 @@ class Feature_List_Page {
 								</a>
 							</span>
 						<?php endif; ?>
-				<?php else : ?>
+					<?php else : ?>
 						<span class="activate">
 							<a href="<?php echo esc_url( $this->get_action_url( 'activate', $slug ) ); ?>">
-					<?php esc_html_e( 'Activate', 'presswow-security' ); ?>
+						<?php esc_html_e( 'Activate', 'presswow-security' ); ?>
 							</a>
 						</span>
 					<?php endif; ?>
@@ -249,7 +253,7 @@ class Feature_List_Page {
 				</div>
 			</td>
 		</tr>
-		<?php if ( $show_settings ) : ?>
+		<?php if ( $show_settings && $is_active && $has_settings ) : ?>
 			<tr class="pwsec-settings-row">
 				<td colspan="2">
 					<div class="pwsec-settings-accordion">
@@ -262,7 +266,7 @@ class Feature_List_Page {
 	}
 
 	/**
-	 * Handle a native settings save.
+	 * Handle native settings save.
 	 *
 	 * @return void
 	 */
@@ -283,7 +287,7 @@ class Feature_List_Page {
 
 		check_admin_referer( 'pwsec_save_settings_' . $slug );
 
-		$feature = $this->feature_manager->get_feature( $slug );
+		$feature = $this->feature_manager->get_feature_metadata( $slug );
 		if ( null === $feature || ! $this->feature_settings->has_settings( $feature ) ) {
 			return;
 		}
@@ -344,7 +348,7 @@ class Feature_List_Page {
 	}
 
 	/**
-	 * Build the settings form action URL.
+	 * Build the settings form action URL (keeps the accordion open on reload).
 	 *
 	 * @param string $slug Feature slug.
 	 * @return string

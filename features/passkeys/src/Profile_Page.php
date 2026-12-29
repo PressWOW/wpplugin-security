@@ -21,16 +21,17 @@ final class Profile_Page {
 
 	private bool $registered = false;
 
+	private ?string $date_time_format = null;
+
 	public function __construct(
-		private Credential_Store $credentials,
-		private Recent_Auth $recent_auth,
+		private readonly Credential_Store $credentials,
+		private readonly Recent_Auth $recent_auth,
 	) {}
 
 	public function register_hooks(): void {
 		if ( $this->registered ) {
 			return;
 		}
-
 		add_action( 'show_user_profile', array( $this, 'render_profile' ) );
 		add_action( 'edit_user_profile', array( $this, 'render_profile' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
@@ -38,7 +39,7 @@ final class Profile_Page {
 	}
 
 	public function enqueue_assets( mixed $hook_suffix = '' ): void {
-		if ( ! is_string( $hook_suffix ) || ! in_array( $hook_suffix, array( 'profile.php', 'user-edit.php' ), true ) ) {
+		if ( ! in_array( $hook_suffix, array( 'profile.php', 'user-edit.php' ), true ) ) {
 			return;
 		}
 
@@ -72,8 +73,6 @@ final class Profile_Page {
 	}
 
 	/**
-	 * Prepare view context for the profile screen, returning null when the actor lacks permission.
-	 *
 	 * @return array{
 	 *     target_id: int,
 	 *     is_owner: bool,
@@ -91,35 +90,26 @@ final class Profile_Page {
 			return null;
 		}
 
-		$is_owner                  = $actor_id === $target_id;
-		$credentials               = $this->credentials->find_by_user( $target_id );
-		$actor_has_credentials     = $is_owner && array() !== $credentials;
-		$is_recently_authenticated = $is_owner && $this->recent_auth->is_recent( $actor_id );
-		$mode                      = $is_owner
-		? ( $is_recently_authenticated ? self::MODE_OWNER_EDITABLE : self::MODE_OWNER_READ_ONLY )
-		: self::MODE_ADMINISTRATOR_DELETE;
+		$is_owner  = $actor_id === $target_id;
+		$creds     = $this->credentials->find_by_user( $target_id );
+		$is_recent = $is_owner && $this->recent_auth->is_recent( $actor_id );
 
 		return array(
 			'target_id'                 => $target_id,
 			'is_owner'                  => $is_owner,
-			'actor_has_credentials'     => $actor_has_credentials,
-			'is_recently_authenticated' => $is_recently_authenticated,
-			'mode'                      => $mode,
-			'credentials'               => $credentials,
+			'actor_has_credentials'     => $is_owner && array() !== $creds,
+			'is_recently_authenticated' => $is_recent,
+			'mode'                      => $is_owner ? ( $is_recent ? self::MODE_OWNER_EDITABLE : self::MODE_OWNER_READ_ONLY ) : self::MODE_ADMINISTRATOR_DELETE,
+			'credentials'               => $creds,
 			'rest_nonce'                => wp_create_nonce( 'wp_rest' ),
 		);
 	}
 
 	public function render_profile( mixed $profile_user ): void {
-		if ( ! $profile_user instanceof WP_User ) {
-			return;
-		}
-
-		$view = $this->prepare_view_data( $profile_user );
+		$view = $profile_user instanceof WP_User ? $this->prepare_view_data( $profile_user ) : null;
 		if ( null === $view ) {
 			return;
 		}
-
 		$profile_page = $this;
 		require __DIR__ . '/views/profile.php';
 	}
@@ -131,12 +121,10 @@ final class Profile_Page {
 	}
 
 	public function accessible_name( Credential $credential ): string {
-		return '' === $credential->label
-		? __( 'Unlabelled passkey', 'presswow-security' )
-		: $credential->label;
+		return '' === $credential->label ? __( 'Unlabelled passkey', 'presswow-security' ) : $credential->label;
 	}
 
-	public function authenticator_description( Credential $credential ): string {
+	public static function authenticator_description( Credential $credential ): string {
 		return match ( $credential->authenticator_attachment ) {
 			'platform'       => __( 'Device passkey', 'presswow-security' ),
 			'cross-platform' => __( 'Security key or nearby device', 'presswow-security' ),
@@ -145,19 +133,14 @@ final class Profile_Page {
 	}
 
 	public function format_date( int $timestamp ): string {
-		$date_format = get_option( 'date_format', 'Y-m-d' );
-		$time_format = get_option( 'time_format', 'H:i' );
-		$format      = trim(
-			( is_string( $date_format ) ? $date_format : 'Y-m-d' )
-			. ' '
-			. ( is_string( $time_format ) ? $time_format : 'H:i' )
-		);
-		if ( '' === $format ) {
-			$format = 'Y-m-d H:i:s';
+		if ( null === $this->date_time_format ) {
+			$d                      = get_option( 'date_format', 'Y-m-d' );
+			$t                      = get_option( 'time_format', 'H:i' );
+			$format                 = trim( ( is_string( $d ) ? $d : 'Y-m-d' ) . ' ' . ( is_string( $t ) ? $t : 'H:i' ) );
+			$this->date_time_format = '' !== $format ? $format : 'Y-m-d H:i:s';
 		}
 
-		$formatted = wp_date( $format, $timestamp );
-
+		$formatted = wp_date( $this->date_time_format, $timestamp );
 		return is_string( $formatted ) ? $formatted : gmdate( 'Y-m-d H:i:s', $timestamp ) . ' UTC';
 	}
 }

@@ -49,32 +49,20 @@ final class Endpoints {
 	}
 
 	public function permissions_check( WP_REST_Request $request ): true|WP_Error {
-		$post = $this->resolve_post( $request['id'] );
-		if (
-			! current_user_can( 'edit_posts' )
-			|| ( null !== $post && ! current_user_can( 'edit_post', $post->ID ) )
-		) {
-			return new WP_Error(
-				'pwsec_preview_link_forbidden',
-				__( 'You are not allowed to create a preview link for this content.', 'presswow-security' ),
-				array( 'status' => 403 )
-			);
+		if ( current_user_can( 'edit_posts' ) && $this->can_edit_target( $request['id'] ) ) {
+			return true;
 		}
 
-		return true;
+		return new WP_Error(
+			'pwsec_preview_link_forbidden',
+			__( 'You are not allowed to create a preview link for this content.', 'presswow-security' ),
+			array( 'status' => 403 )
+		);
 	}
 
 	public function get_item( WP_REST_Request $request ): WP_Error|WP_REST_Response {
-		$post = $this->resolve_post( $request['id'] );
-		if ( null === $post ) {
-			return new WP_Error(
-				'pwsec_preview_link_not_found',
-				__( 'The requested content was not found.', 'presswow-security' ),
-				array( 'status' => 404 )
-			);
-		}
-
-		return new WP_REST_Response( array( 'url' => $this->preview_link->for_post( $post ) ) );
+		$result = $this->resolve_preview_url( $request['id'] );
+		return is_wp_error( $result ) ? $result : new WP_REST_Response( array( 'url' => $result['url'] ) );
 	}
 
 	public function register_ability(): void {
@@ -121,30 +109,23 @@ final class Endpoints {
 	}
 
 	public function can_read_post( mixed $input = null ): bool {
-		if ( ! is_array( $input ) || ! isset( $input['post_id'] ) ) {
-			return true;
-		}
-
-		$post = $this->resolve_post( $input['post_id'] );
-		if ( null === $post ) {
-			return true;
-		}
-
-		return current_user_can( 'edit_post', $post->ID );
+		return current_user_can( 'edit_posts' )
+		&& ( ! is_array( $input ) || ! isset( $input['post_id'] ) || $this->can_edit_target( $input['post_id'] ) );
 	}
 
 	/**
-	 * @param array<string, mixed> $input Ability input.
+	 * @param array<string, mixed> $input
 	 * @return array<string, mixed>|WP_Error
 	 */
 	public function execute_ability( array $input ): array|WP_Error {
-		$post = $this->resolve_post( $input['post_id'] ?? null );
+		return $this->resolve_preview_url( $input['post_id'] ?? null );
+	}
+
+	/** @return array{post_id: int, url: string}|WP_Error */
+	private function resolve_preview_url( mixed $raw_id ): array|WP_Error {
+		$post = $this->resolve_post( $raw_id );
 		if ( null === $post ) {
-			return new WP_Error(
-				'pwsec_preview_link_not_found',
-				__( 'The requested content was not found.', 'presswow-security' ),
-				array( 'status' => 404 )
-			);
+			return new WP_Error( 'pwsec_preview_link_not_found', __( 'The requested content was not found.', 'presswow-security' ), array( 'status' => 404 ) );
 		}
 
 		return array(
@@ -153,14 +134,14 @@ final class Endpoints {
 		);
 	}
 
+	private function can_edit_target( mixed $raw_id ): bool {
+		$post = $this->resolve_post( $raw_id );
+		return null === $post || current_user_can( 'edit_post', $post->ID );
+	}
+
 	private function resolve_post( mixed $raw_id ): ?WP_Post {
 		$post_id = is_scalar( $raw_id ) ? absint( $raw_id ) : 0;
-		if ( $post_id < 1 ) {
-			return null;
-		}
-
-		$post = get_post( $post_id );
-
+		$post    = $post_id > 0 ? get_post( $post_id ) : null;
 		return $post instanceof WP_Post ? $post : null;
 	}
 }

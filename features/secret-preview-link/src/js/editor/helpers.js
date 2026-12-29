@@ -7,26 +7,19 @@ export async function resolvePreviewUrl( postId, config, request ) {
 		if ( response?.url ) {
 			return response.url;
 		}
-
-		const error = new Error(
-			'The preview-link response did not contain a URL.'
+		throw Object.assign(
+			new Error( 'The preview-link response did not contain a URL.' ),
+			{ code: 'pwsec_preview_link_invalid_response' }
 		);
-		error.code = 'pwsec_preview_link_invalid_response';
-		throw error;
 	} catch ( error ) {
-		if ( typeof error?.code === 'string' && error.code ) {
+		if (
+			( typeof error?.code === 'string' && error.code ) ||
+			! config.fallbackUrl ||
+			Number( config.postId ) !== Number( postId )
+		) {
 			throw error;
 		}
-
-		// Only transport failures for the localized post use its precomputed token URL.
-		if (
-			config.fallbackUrl &&
-			Number( config.postId ) === Number( postId )
-		) {
-			return config.fallbackUrl;
-		}
-
-		throw error;
+		return config.fallbackUrl;
 	}
 }
 
@@ -36,23 +29,24 @@ export async function copyToClipboard( text, runtime ) {
 			await runtime.clipboard.writeText( text );
 			return true;
 		} catch {
-			// Continue with the HTTP-compatible fallback.
+			// Fall back to execCommand on non-HTTPS origins.
 		}
 	}
 
-	let textarea;
+	const textarea = runtime.document.createElement( 'textarea' );
 	try {
-		textarea = runtime.document.createElement( 'textarea' );
 		textarea.value = text;
-		textarea.style.position = 'fixed';
-		textarea.style.left = '-9999px';
-		textarea.style.top = '-9999px';
+		Object.assign( textarea.style, {
+			position: 'fixed',
+			left: '-9999px',
+			top: '-9999px',
+		} );
 		runtime.document.body.appendChild( textarea );
 		textarea.select();
 		return runtime.document.execCommand( 'copy' );
 	} catch {
 		return false;
 	} finally {
-		textarea?.remove();
+		textarea.remove();
 	}
 }

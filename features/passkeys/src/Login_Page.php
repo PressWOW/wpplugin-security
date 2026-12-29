@@ -19,7 +19,6 @@ final class Login_Page {
 		if ( $this->registered ) {
 			return;
 		}
-
 		add_action( 'login_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_action( 'login_init', array( $this, 'maybe_render_interim_success' ) );
 		add_action( 'login_form', array( $this, 'render_controls' ) );
@@ -59,10 +58,7 @@ final class Login_Page {
 					),
 					wp_login_url()
 				),
-				'loginError'        => __(
-					'Passkey sign-in failed. Try again or use your WordPress password.',
-					'presswow-security'
-				),
+				'loginError'        => __( 'Passkey sign-in failed. Try again or use your WordPress password.', 'presswow-security' ),
 			)
 		);
 
@@ -79,72 +75,43 @@ final class Login_Page {
 		global $interim_login;
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Core expects this string on interim completion.
 		$interim_login   = 'success';
-		$customize_login = $this->is_customize_login_request();
+		$customize_login = self::request_flag( 'customize-login' );
 		if ( $customize_login ) {
 			wp_enqueue_script( 'customize-base' );
 		}
 
-		$message = '<p class="message">' . esc_html__( 'You have logged in successfully.', 'presswow-security' ) . '</p>';
-		login_header( '', $message );
-		?>
-		</div>
-		<?php
+		login_header( '', '<p class="message">' . esc_html__( 'You have logged in successfully.', 'presswow-security' ) . '</p>' );
+		echo '</div>';
 		do_action( 'login_footer' );
 
 		if ( $customize_login ) {
-			$customize_url = wp_json_encode( wp_customize_url() );
-			$script        = "setTimeout(function(){new wp.customize.Messenger({url:{$customize_url},channel:'login'}).send('login')},1000);";
-			wp_print_inline_script_tag( $script );
+			$customize_url = wp_json_encode( wp_customize_url(), JSON_HEX_TAG );
+			wp_print_inline_script_tag( "setTimeout(function(){new wp.customize.Messenger({url:{$customize_url},channel:'login'}).send('login')},1000);" );
 		}
-		?>
-		</body></html>
-		<?php
+		echo '</body></html>';
 		exit;
 	}
 
-	/**
-	 * Keep the WebAuthn login script and its inline configuration out of Cloudflare Rocket Loader.
-	 *
-	 * @param mixed $tag    Complete script markup for the handle.
-	 * @param mixed $handle Registered WordPress script handle.
-	 * @param mixed $src    Registered script source URL.
-	 * @return mixed
-	 */
 	public function add_rocket_loader_bypass( mixed $tag, mixed $handle = '', mixed $src = '' ): mixed {
 		unset( $src );
-
-		if ( ! is_string( $tag ) || ! is_string( $handle ) || self::HANDLE !== $handle || str_contains( $tag, 'data-cfasync=' ) ) {
-			return $tag;
-		}
-
-		return str_replace( '<script ', '<script data-cfasync="false" ', $tag );
+		return is_string( $tag ) && self::HANDLE === $handle && ! str_contains( $tag, 'data-cfasync=' )
+		? str_replace( '<script ', '<script data-cfasync="false" ', $tag )
+		: $tag;
 	}
 
 	private function is_login_action(): bool {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only routing check on wp-login.php.
-		$requested = isset( $_REQUEST['action'] ) && is_string( $_REQUEST['action'] )
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only routing check on wp-login.php.
-		? sanitize_key( wp_unslash( $_REQUEST['action'] ) )
-		: 'login';
-
+		$requested = isset( $_REQUEST['action'] ) && is_string( $_REQUEST['action'] ) ? sanitize_key( wp_unslash( $_REQUEST['action'] ) ) : 'login';
 		return '' === $requested || 'login' === $requested;
 	}
 
 	private function is_interim_success_request(): bool {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only routing flags on wp-login.php.
-		$raw_interim = $_REQUEST['interim-login'] ?? null;
-		$interim     = is_string( $raw_interim ) && '1' === sanitize_text_field( wp_unslash( $raw_interim ) );
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only routing flags on wp-login.php.
-		$raw_success = $_REQUEST['pwsec-passkey-interim-success'] ?? null;
-		$success     = is_string( $raw_success ) && '1' === sanitize_text_field( wp_unslash( $raw_success ) );
-
-		return $interim && $success;
+		return self::request_flag( 'interim-login' ) && self::request_flag( 'pwsec-passkey-interim-success' );
 	}
 
-	private function is_customize_login_request(): bool {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only login context flag.
-		$raw_customize = $_REQUEST['customize-login'] ?? null;
-
-		return is_string( $raw_customize ) && '1' === sanitize_text_field( wp_unslash( $raw_customize ) );
+	private static function request_flag( string $key ): bool {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only routing flag on wp-login.php.
+		$raw = $_REQUEST[ $key ] ?? null;
+		return is_string( $raw ) && '1' === sanitize_text_field( wp_unslash( $raw ) );
 	}
 }

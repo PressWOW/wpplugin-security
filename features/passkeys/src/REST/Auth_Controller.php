@@ -13,13 +13,14 @@ use PressWOW\Security\Features\Passkeys\Login_Session;
 use PressWOW\Security\Features\Passkeys\Rate_Limiter;
 use PressWOW\Security\Features\Passkeys\WebAuthn_Service;
 use Throwable;
-use WP_REST_Controller;
 use WP_REST_Request;
 use WP_REST_Response;
 
-final class Auth_Controller extends WP_REST_Controller {
+final class Auth_Controller {
 
 	private const NAMESPACE = 'pwsec/v1';
+
+	private const REST_BASE = '/passkeys/authentication/';
 
 	private bool $registered = false;
 
@@ -27,130 +28,104 @@ final class Auth_Controller extends WP_REST_Controller {
 		private readonly WebAuthn_Service $webauthn,
 		private readonly Login_Session $login_session,
 		private readonly ?Rate_Limiter $limiter = null,
-	) {
-		$this->namespace = self::NAMESPACE;
-		$this->rest_base = 'passkeys/authentication';
-	}
+	) {}
 
 	public function register_hooks(): void {
 		if ( $this->registered ) {
 			return;
 		}
-
 		add_action( 'rest_api_init', array( $this, 'register_routes' ) );
 		$this->registered = true;
 	}
 
 	public function register_routes(): void {
-		register_rest_route(
-			$this->namespace,
-			'/' . $this->rest_base . '/start',
+		$opt_str = array(
+			'type'     => 'string',
+			'required' => false,
+		);
+		foreach (
 			array(
-				'methods'             => 'POST',
-				'callback'            => array( $this, 'start' ),
-				'permission_callback' => '__return_true',
-				'args'                => array(
+				'start'  => array(
 					'remember' => array(
 						'type'     => 'boolean',
 						'required' => false,
 					),
-					'redirect' => array(
-						'type'     => 'string',
-						'required' => false,
-					),
+					'redirect' => $opt_str,
 				),
-			)
-		);
-		register_rest_route(
-			$this->namespace,
-			'/' . $this->rest_base . '/finish',
-			array(
-				'methods'             => 'POST',
-				'callback'            => array( $this, 'finish' ),
-				'permission_callback' => '__return_true',
-				'args'                => array(
-					'token'    => array(
-						'type'     => 'string',
-						'required' => false,
-					),
+				'finish' => array(
+					'token'    => $opt_str,
 					'response' => array(
 						'type'     => 'object',
 						'required' => false,
 					),
 				),
-			)
-		);
+			) as $action => $args
+		) {
+			register_rest_route(
+				self::NAMESPACE,
+				self::REST_BASE . $action,
+				array(
+					'methods'             => 'POST',
+					'callback'            => array( $this, $action ),
+					'permission_callback' => '__return_true',
+					'args'                => $args,
+				)
+			);
+		}
 	}
 
 	public function start( WP_REST_Request $request ): WP_REST_Response {
-		$limited = Rest_Helpers::consume_limit( $this->limiter, Rate_Limiter::AUTHENTICATION_START );
-		if ( null !== $limited ) {
-			return $limited;
-		}
-
-		if ( ! $this->is_allowed_origin( $request ) ) {
-			return $this->failure();
-		}
-
-		$data = Rest_Helpers::decode_json_object( $request );
-		if (
-			null === $data
-			|| array() !== array_diff( array_keys( $data ), array( 'remember', 'redirect' ) )
-		) {
-			return $this->failure();
-		}
-
-		$remember = $data['remember'] ?? true;
-		$redirect = $data['redirect'] ?? '';
-		if ( ! is_bool( $remember ) || ! is_string( $redirect ) ) {
-			return $this->failure();
-		}
-
-		try {
-			return Rest_Helpers::no_store( $this->webauthn->start_authentication( $remember, $redirect ) );
-		} catch ( Throwable ) {
-			return $this->failure();
-		}
+		return $this->run_public(
+			$request,
+			Rate_Limiter::AUTHENTICATION_START,
+			function ( WP_REST_Request $req ): WP_REST_Response {
+				$data     = Rest_Helpers::decode_json_object( $req );
+				$remember = $data['remember'] ?? true;
+				$redirect = $data['redirect'] ?? '';
+				if ( null === $data || array() !== array_diff( array_keys( $data ), array( 'remember', 'redirect' ) ) || ! is_bool( $remember ) || ! is_string( $redirect ) ) {
+					return $this->failure();
+				}
+				return Rest_Helpers::no_store( $this->webauthn->start_authentication( $remember, $redirect ) );
+			}
+		);
 	}
 
 	public function finish( WP_REST_Request $request ): WP_REST_Response {
-		$limited = Rest_Helpers::consume_limit( $this->limiter, Rate_Limiter::AUTHENTICATION_FINISH );
+		return $this->run_public(
+			$request,
+			Rate_Limiter::AUTHENTICATION_FINISH,
+			function ( WP_REST_Request $req ): WP_REST_Response {
+				$parsed = Rest_Helpers::decode_ceremony_finish( $req );
+				if ( null === $parsed ) {
+					return $this->failure();
+				}
+				$verified = $this->webauthn->finish_authentication( $parsed['token'], $parsed['response'] );
+				$redirect = $this->login_session->sign_in( $verified['user'], $verified['credential'], $verified['remember'], $verified['redirect'] );
+				return Rest_Helpers::no_store( array( 'redirect' => $redirect ) );
+			}
+		);
+	}
+
+	/** @param callable(WP_REST_Request): WP_REST_Response $action */
+	private function run_public( WP_REST_Request $request, string $bucket, callable $action ): WP_REST_Response {
+		$limited = Rest_Helpers::consume_limit( $this->limiter, $bucket );
 		if ( null !== $limited ) {
 			return $limited;
 		}
 
-		if ( ! $this->is_allowed_origin( $request ) ) {
-			return $this->failure();
-		}
-
-		$parsed = Rest_Helpers::decode_ceremony_finish( $request );
-		if ( null === $parsed ) {
-			return $this->failure();
+		$origin = $request->get_header( 'origin' );
+		if ( null !== $origin ) {
+			$normalized = strtolower( trim( $origin ) );
+			if ( '' === $normalized || ! hash_equals( $this->webauthn->policy()->origin, $normalized ) ) {
+				return $this->failure();
+			}
 		}
 
 		try {
-			$verified = $this->webauthn->finish_authentication( $parsed['token'], $parsed['response'] );
-			$redirect = $this->login_session->sign_in(
-				$verified['user'],
-				$verified['credential'],
-				$verified['remember'],
-				$verified['redirect']
-			);
-
-			return Rest_Helpers::no_store( array( 'redirect' => $redirect ) );
+			return $action( $request );
 		} catch ( Throwable ) {
 			return $this->failure();
 		}
-	}
-
-	private function is_allowed_origin( WP_REST_Request $request ): bool {
-		$origin = $request->get_header( 'origin' );
-		if ( null === $origin ) {
-			return true;
-		}
-
-		$normalized = strtolower( trim( $origin ) );
-		return '' !== $normalized && hash_equals( $this->webauthn->policy()->origin, $normalized );
 	}
 
 	private function failure(): WP_REST_Response {

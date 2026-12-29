@@ -3,6 +3,42 @@ import {
 	resolveSafeRedirect,
 } from '../../features/passkeys/src/js/login';
 
+const config = {
+	startUrl:
+		'https://example.test/wp-json/pwsec/v1/passkeys/authentication/start',
+	finishUrl:
+		'https://example.test/wp-json/pwsec/v1/passkeys/authentication/finish',
+	interimSuccessUrl:
+		'https://example.test/wp-login.php?interim-login=1&pwsec-passkey-interim-success=1',
+	loginError:
+		'Passkey sign-in failed. Try again or use your WordPress password.',
+};
+
+const response = ( body, ok = true ) =>
+	Promise.resolve( { ok, json: () => Promise.resolve( body ) } );
+
+const deferred = () => {
+	let resolve;
+	const promise = new Promise( ( settle ) => {
+		resolve = settle;
+	} );
+	return { promise, resolve };
+};
+
+const mockCredential = () => ( {
+	id: 'opaque',
+	rawId: new Uint8Array( [ 1 ] ).buffer,
+	type: 'public-key',
+	authenticatorAttachment: 'platform',
+	response: {
+		clientDataJSON: new Uint8Array( [ 2 ] ).buffer,
+		authenticatorData: new Uint8Array( [ 3 ] ).buffer,
+		signature: new Uint8Array( [ 4 ] ).buffer,
+		userHandle: new Uint8Array( [ 5 ] ).buffer,
+	},
+	getClientExtensionResults: () => ( {} ),
+} );
+
 function markup() {
 	document.body.innerHTML = `
 		<form id="loginform">
@@ -15,37 +51,6 @@ function markup() {
 				<p data-pwsec-passkey-error hidden></p>
 			</div>
 		</form>`;
-}
-
-function response( body, ok = true ) {
-	return Promise.resolve( {
-		ok,
-		json: () => Promise.resolve( body ),
-	} );
-}
-
-function deferred() {
-	let resolve;
-	const promise = new Promise( ( settle ) => {
-		resolve = settle;
-	} );
-	return { promise, resolve };
-}
-
-function mockCredential() {
-	return {
-		id: 'opaque',
-		rawId: new Uint8Array( [ 1 ] ).buffer,
-		type: 'public-key',
-		authenticatorAttachment: 'platform',
-		response: {
-			clientDataJSON: new Uint8Array( [ 2 ] ).buffer,
-			authenticatorData: new Uint8Array( [ 3 ] ).buffer,
-			signature: new Uint8Array( [ 4 ] ).buffer,
-			userHandle: new Uint8Array( [ 5 ] ).buffer,
-		},
-		getClientExtensionResults: () => ( {} ),
-	};
 }
 
 function runtime( overrides = {} ) {
@@ -75,24 +80,8 @@ function runtime( overrides = {} ) {
 	};
 }
 
-const config = {
-	startUrl:
-		'https://example.test/wp-json/pwsec/v1/passkeys/authentication/start',
-	finishUrl:
-		'https://example.test/wp-json/pwsec/v1/passkeys/authentication/finish',
-	interimSuccessUrl:
-		'https://example.test/wp-login.php?interim-login=1&pwsec-passkey-interim-success=1',
-	loginError:
-		'Passkey sign-in failed. Try again or use your WordPress password.',
-};
-
-function button() {
-	return document.querySelector( '[data-pwsec-passkey-submit]' );
-}
-
-function errorEl() {
-	return document.querySelector( '[data-pwsec-passkey-error]' );
-}
+const button = () => document.querySelector( '[data-pwsec-passkey-submit]' );
+const errorEl = () => document.querySelector( '[data-pwsec-passkey-error]' );
 
 function expectPasswordLoginAvailable() {
 	expect( document.querySelector( '#user_login' ).disabled ).toBe( false );
@@ -109,11 +98,10 @@ afterEach( () => {
 } );
 
 describe( 'passkey login', () => {
-	test( 'reveals controls on init and never starts WebAuthn automatically', async () => {
+	test( 'reveals controls on init without auto-starting WebAuthn', async () => {
 		markup();
 		const localRuntime = runtime();
 		const controller = initializeLogin( config, localRuntime );
-
 		await Promise.resolve();
 
 		expect( controller.start ).toEqual( expect.any( Function ) );
@@ -126,7 +114,7 @@ describe( 'passkey login', () => {
 		expectPasswordLoginAvailable();
 	} );
 
-	test( 'sends JSON ceremony token and serialized response when clicked', async () => {
+	test( 'sends JSON ceremony token and serialized response on click', async () => {
 		markup();
 		const localRuntime = runtime();
 		const controller = initializeLogin( config, localRuntime );
@@ -198,7 +186,7 @@ describe( 'passkey login', () => {
 	} );
 
 	test.each( [ 'AbortError', 'NotAllowedError' ] )(
-		'stays silent on user prompt cancellation (%s) and allows retrying',
+		'stays silent on user cancellation (%s) and allows retrying',
 		async ( errorName ) => {
 			markup();
 			const localRuntime = runtime( {
@@ -206,13 +194,13 @@ describe( 'passkey login', () => {
 					.fn()
 					.mockImplementationOnce( () =>
 						response( {
-							token: 'first-token',
+							token: 't1',
 							options: { challenge: 'AQ' },
 						} )
 					)
 					.mockImplementationOnce( () =>
 						response( {
-							token: 'second-token',
+							token: 't2',
 							options: { challenge: 'Ag' },
 						} )
 					)
@@ -243,12 +231,23 @@ describe( 'passkey login', () => {
 		}
 	);
 
-	test( 'keeps all passkey UI hidden when WebAuthn is unsupported', async () => {
+	test.each( [
+		[
+			'unsupported WebAuthn',
+			() => ( { credentialApi: undefined } ),
+			() => {},
+		],
+		[
+			'missing login form',
+			() => ( {} ),
+			() =>
+				document.querySelector( '#loginform' ).removeAttribute( 'id' ),
+		],
+	] )( 'keeps passkey UI hidden on %s', async ( _label, overrides, prep ) => {
 		markup();
-		const localRuntime = runtime( { credentialApi: undefined } );
-		const controller = initializeLogin( config, localRuntime );
-
-		await controller.start();
+		prep();
+		const localRuntime = runtime( overrides() );
+		await initializeLogin( config, localRuntime ).start();
 
 		expect( button().closest( '[data-pwsec-passkey-login]' ).hidden ).toBe(
 			true
@@ -276,19 +275,16 @@ describe( 'passkey login', () => {
 
 	test.each( [
 		[
-			'a rejected start request',
-			{ fetch: jest.fn( () => Promise.reject() ) },
+			'rejected start request',
+			() => ( { fetch: jest.fn( () => Promise.reject() ) } ),
 		],
 		[
-			'a failed finish response',
-			{
+			'failed finish response',
+			() => ( {
 				fetch: jest
 					.fn()
 					.mockImplementationOnce( () =>
-						response( {
-							token: 't',
-							options: { challenge: 'AQ' },
-						} )
+						response( { token: 't', options: { challenge: 'AQ' } } )
 					)
 					.mockImplementationOnce( () =>
 						response(
@@ -296,29 +292,26 @@ describe( 'passkey login', () => {
 							false
 						)
 					),
-			},
+			} ),
 		],
 		[
-			'an unsafe redirect',
-			{
+			'unsafe redirect',
+			() => ( {
 				fetch: jest
 					.fn()
 					.mockImplementationOnce( () =>
-						response( {
-							token: 't',
-							options: { challenge: 'AQ' },
-						} )
+						response( { token: 't', options: { challenge: 'AQ' } } )
 					)
 					.mockImplementationOnce( () =>
 						response( { redirect: 'https://attacker.example/' } )
 					),
-			},
+			} ),
 		],
 	] )(
-		'shows inline login error on %s and clears it on next click while keeping password login usable',
+		'shows inline error on %s and clears it on next click',
 		async ( _label, overrides ) => {
 			markup();
-			const localRuntime = runtime( overrides );
+			const localRuntime = runtime( overrides() );
 			const controller = initializeLogin( config, localRuntime );
 
 			await controller.start();
@@ -338,48 +331,25 @@ describe( 'passkey login', () => {
 			await second;
 		}
 	);
-
-	test( 'does not initialize without the WordPress login form', async () => {
-		markup();
-		document.querySelector( '#loginform' ).removeAttribute( 'id' );
-		const localRuntime = runtime();
-
-		await initializeLogin( config, localRuntime ).start();
-
-		expect( localRuntime.fetch ).not.toHaveBeenCalled();
-		expect( button().closest( '[data-pwsec-passkey-login]' ).hidden ).toBe(
-			true
-		);
-	} );
 } );
 
 describe( 'safe redirects', () => {
+	const loc = {
+		href: 'https://example.test/wp-login.php',
+		origin: 'https://example.test',
+	};
+
 	test.each( [
 		[ '/wp-admin/', 'https://example.test/wp-admin/' ],
 		[
 			'https://example.test/wp-admin/profile.php',
 			'https://example.test/wp-admin/profile.php',
 		],
-	] )( 'accepts same-origin redirect %s', ( value, expected ) => {
-		expect(
-			resolveSafeRedirect( value, {
-				href: 'https://example.test/wp-login.php',
-				origin: 'https://example.test',
-			} )
-		).toBe( expected );
-	} );
-
-	test.each( [
-		'https://attacker.example/',
-		'//attacker.example/',
-		'javascript:alert(1)',
-		'',
-	] )( 'rejects unsafe redirect %s', ( value ) => {
-		expect(
-			resolveSafeRedirect( value, {
-				href: 'https://example.test/wp-login.php',
-				origin: 'https://example.test',
-			} )
-		).toBeNull();
+		[ 'https://attacker.example/', null ],
+		[ '//attacker.example/', null ],
+		[ 'javascript:alert(1)', null ],
+		[ '', null ],
+	] )( 'resolves %s -> %s', ( value, expected ) => {
+		expect( resolveSafeRedirect( value, loc ) ).toBe( expected );
 	} );
 } );

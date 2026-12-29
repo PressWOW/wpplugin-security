@@ -54,7 +54,7 @@ final class AbilitiesAndEntityActionsIntegrationTest extends WP_UnitTestCase {
 		}
 	}
 
-	public function test_feature_loader_wires_maintenance_and_preview_link_abilities_and_entity_actions(): void {
+	public function test_abilities_and_entity_actions_enforce_capabilities_and_per_post_idor(): void {
 		update_option( 'pwsec_active_features', array( 'maintenance-mode', 'secret-preview-link' ) );
 		update_option(
 			'pwsec_feature_maintenance_mode_settings',
@@ -68,11 +68,8 @@ final class AbilitiesAndEntityActionsIntegrationTest extends WP_UnitTestCase {
 
 		$loader = new Feature_Loader( new Feature_Manager() );
 		$loader->register_hooks();
-		self::assertNotNull( $loader->get_loaded_feature( 'maintenance-mode' ) );
-		self::assertNotNull( $loader->get_loaded_feature( 'secret-preview-link' ) );
 
-		$category = wp_get_ability_category( Plugin::ABILITY_CATEGORY );
-		self::assertInstanceOf( \WP_Ability_Category::class, $category );
+		self::assertInstanceOf( \WP_Ability_Category::class, wp_get_ability_category( Plugin::ABILITY_CATEGORY ) );
 
 		$maintenance  = wp_get_ability( Maintenance_Feature::ABILITY );
 		$preview_link = wp_get_ability( Preview_Link_Endpoints::ABILITY );
@@ -80,36 +77,48 @@ final class AbilitiesAndEntityActionsIntegrationTest extends WP_UnitTestCase {
 		self::assertInstanceOf( \WP_Ability::class, $preview_link );
 
 		$maintenance_result = $maintenance->execute( array() );
-		self::assertIsArray( $maintenance_result );
-		self::assertTrue( $maintenance_result['enabled'] );
-		self::assertSame( 'Scheduled maintenance window.', $maintenance_result['message'] );
-		self::assertSame( 1800, $maintenance_result['retry_after'] );
-		self::assertSame( 'vip_access', $maintenance_result['bypass_parameter'] );
+		self::assertSame(
+			array(
+				'enabled'          => true,
+				'message'          => 'Scheduled maintenance window.',
+				'retry_after'      => 1800,
+				'bypass_parameter' => 'vip_access',
+			),
+			$maintenance_result
+		);
 
-		$post_id      = self::factory()->post->create( array( 'post_status' => 'draft' ) );
+		$author_a = self::factory()->user->create( array( 'role' => 'author' ) );
+		$author_b = self::factory()->user->create( array( 'role' => 'author' ) );
+		$post_id  = self::factory()->post->create( array( 'post_status' => 'draft', 'post_author' => $author_b ) );
+
 		$preview_data = $preview_link->execute( array( 'post_id' => $post_id ) );
 		self::assertIsArray( $preview_data );
-		self::assertSame( $post_id, $preview_data['post_id'] );
-		self::assertStringContainsString( 'access=', $preview_data['url'] );
+		self::assertSame( ( new Preview_Link() )->for_post( get_post( $post_id ) ), $preview_data['url'] );
+		self::assertSame( 'vip_access', ( new Maintenance_Settings() )->get_bypass_parameter() );
 
 		$missing = $preview_link->execute( array( 'post_id' => 99999999 ) );
 		self::assertInstanceOf( \WP_Error::class, $missing );
 		self::assertSame( 'pwsec_preview_link_not_found', $missing->get_error_code() );
 
-		$preview_feature = new Preview_Link_Feature();
-		$preview_feature->register_script_modules();
-		$actions = wp_get_registered_entity_actions( 'postType', 'post' );
-		$modules = wp_get_registered_entity_action_modules( 'postType', 'post' );
-		self::assertContains( Preview_Link_Feature::ENTITY_ACTION_ID, array_column( $actions, 'id' ) );
-		self::assertContains( Preview_Link_Feature::ENTITY_ACTION_SCRIPT_MODULE, array_column( $modules, 'id' ) );
+		// Entity actions registered for admin on editable post types.
+		do_action( 'init' );
+		self::assertContains( Preview_Link_Feature::ENTITY_ACTION_ID, array_column( wp_get_registered_entity_actions( 'postType', 'post' ), 'id' ) );
+		self::assertContains( Preview_Link_Feature::ENTITY_ACTION_SCRIPT_MODULE, array_column( wp_get_registered_entity_action_modules( 'postType', 'post' ), 'id' ) );
 
-		wp_set_current_user( $this->subscriber_id );
-		self::assertInstanceOf( \WP_Error::class, $maintenance->execute( array() ) );
+		// Per-post IDOR: Author A cannot generate preview link for Author B's draft.
+		wp_set_current_user( $author_a );
 		self::assertInstanceOf( \WP_Error::class, $preview_link->execute( array( 'post_id' => $post_id ) ) );
 
-		$preview_service = new Preview_Link();
-		$maintenance_cfg = new Maintenance_Settings();
-		self::assertSame( $preview_service->for_post( get_post( $post_id ) ), $preview_data['url'] );
-		self::assertSame( 'vip_access', $maintenance_cfg->get_bypass_parameter() );
+		// Subscriber is denied both abilities (including missing post_id, preventing existence oracle) and entity actions.
+		wp_set_current_user( $this->subscriber_id );
+		self::assertInstanceOf( \WP_Error::class, $maintenance->execute( array() ) );
+		$sub_existing = $preview_link->execute( array( 'post_id' => $post_id ) );
+		$sub_missing  = $preview_link->execute( array( 'post_id' => 99999999 ) );
+		self::assertInstanceOf( \WP_Error::class, $sub_existing );
+		self::assertInstanceOf( \WP_Error::class, $sub_missing );
+		self::assertSame( $sub_existing->get_error_code(), $sub_missing->get_error_code() );
+
+		$this->reset_wp_registries();
+		self::assertNotContains( Preview_Link_Feature::ENTITY_ACTION_ID, array_column( wp_get_registered_entity_actions( 'postType', 'post' ), 'id' ) );
 	}
 }

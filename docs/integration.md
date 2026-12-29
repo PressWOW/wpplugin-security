@@ -7,7 +7,7 @@ PressWOW Security & Privacy exposes plugin constants, feature options, REST rout
 Bootstrap constants: `PWSEC_VERSION`, `PWSEC_FILE`, `PWSEC_PATH`, `PWSEC_URL`, `PWSEC_BASENAME`.
 Console updates: `Update URI: https://console.presswow.com/plugins/presswow-security` reads `PW_CONSOLE_USER` and `PW_CONSOLE_LICENSE` at request time, disables redirects, and checks SHA-256 digests.
 
-- `pwsec_active_features`: autoloaded array of active feature slugs (`passkeys`, `maintenance-mode`, `secret-preview-link`); unknown or duplicate slugs are pruned.
+- `pwsec_active_features`: autoloaded array of active feature slugs (`passkeys`, `maintenance-mode`, `secret-preview-link`); unknown or duplicate slugs are ignored on read and pruned on write.
 - `pwsec_feature_maintenance_mode_settings`: non-autoloaded array holding `pwsec_maintenance_mode_enabled` (`false`), `pwsec_maintenance_mode_message` (`We will be back shortly.`), `pwsec_maintenance_mode_retry_after` (`1800`, `60..86400`), and `pwsec_maintenance_mode_bypass_parameter` (`bypass`; `sanitize_key()`, with empty/`p`/`access` falling back to `bypass`). Unknown keys survive saves; do not depend on option autoload state.
 - `pwsec_passkey_schema_version`: autoloaded installed Passkeys schema version (`5`), created only while `passkeys` is active.
 
@@ -23,7 +23,7 @@ array(
 )
 ```
 
-Normal `get_option()` and `update_option()` calls honor PressWOW Multi-Language's current language context (`pwmlang_with_language()`) in both linked and integrated content modes without translation-group APIs. Provider order: PressWOW Multi-Language first (winning if both providers unexpectedly load), Polylang second (`pwsec_maintenance_mode_message` in group `PressWOW Security & Privacy` via `pll__()`), and raw stored value last.
+Normal `get_option()` and `update_option()` calls honor PressWOW Multi-Language's current language context (`pwmlang_with_language()`) in both linked and integrated content modes without translation-group APIs. When no multilingual provider filters the option, Maintenance Mode uses the stored setting value directly.
 
 ## REST routes
 
@@ -68,6 +68,7 @@ When `secret-preview-link` is active, it registers the `pwsec-secret-preview-lin
 Actions:
 
 - `pwsec_plugin_deactivating` (no arguments)
+- `pwsec_feature_deactivated`: `( string $slug )` (fires via `update_option_pwsec_active_features` for both manager and direct option updates)
 - `pwsec_feature_activated_{$slug}` (no arguments)
 - `pwsec_feature_deactivated_{$slug}` (no arguments)
 - `pwsec_passkey_registered`: `( int $user_id, int $record_id )`

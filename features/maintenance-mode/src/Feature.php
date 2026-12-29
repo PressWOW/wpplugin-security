@@ -17,9 +17,9 @@ final class Feature implements Feature_Interface {
 
 	public const ABILITY = 'presswow-security/get-maintenance-status';
 
-	private Settings $settings;
+	private readonly Settings $settings;
 
-	private Maintenance_Controller $controller;
+	private readonly Maintenance_Controller $controller;
 
 	public function __construct( ?Settings $settings = null ) {
 		$this->settings   = $settings ?? new Settings();
@@ -41,13 +41,10 @@ final class Feature implements Feature_Interface {
 
 		wp_add_inline_style(
 			'admin-bar',
-			'#wpadminbar .ab-top-menu > li#wp-admin-bar-pwsec-maintenance-mode > .ab-item .pwsec-maintenance-badge,'
-			. '#wpadminbar .ab-top-menu > li#wp-admin-bar-pwsec-maintenance-mode:hover > .ab-item .pwsec-maintenance-badge,'
-			. '#wpadminbar .ab-top-menu > li#wp-admin-bar-pwsec-maintenance-mode.hover > .ab-item .pwsec-maintenance-badge{'
+			'#wpadminbar .ab-top-menu > li#wp-admin-bar-pwsec-maintenance-mode:is(*,:hover,.hover) > .ab-item .pwsec-maintenance-badge{'
 			. 'display:inline-flex;align-items:center;padding:2px 8px;border-radius:4px;'
 			. 'background:#b32d2e;color:#fff;border:1px solid rgb(255 255 255 / 35%);'
-			. 'font-size:12px;font-weight:600;line-height:1.4;vertical-align:middle;'
-			. '}'
+			. 'font-size:12px;font-weight:600;line-height:1.4;vertical-align:middle;}'
 		);
 	}
 
@@ -110,9 +107,7 @@ final class Feature implements Feature_Interface {
 		);
 	}
 
-	/**
-	 * @return array<string, mixed>
-	 */
+	/** @return array<string, mixed> */
 	public function execute_ability(): array {
 		return array(
 			'enabled'          => $this->settings->is_enabled(),

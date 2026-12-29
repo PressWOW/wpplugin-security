@@ -1,25 +1,22 @@
 const CONTAINER_ID = 'pwsec-secret-preview-button';
 
-export function createToolbarLifecycle( runtime ) {
-	const { document, window, mount } = runtime;
+export function createToolbarLifecycle( { document, window, mount } ) {
 	let container = null;
 	let root = null;
 	let cleaned = false;
 	let syncing = false;
 	let frameId = null;
 
-	function unmount() {
+	const unmount = () => {
 		root?.unmount();
-		root = null;
 		container?.remove();
-		container = null;
-	}
+		root = container = null;
+	};
 
-	function sync() {
+	const sync = () => {
 		if ( cleaned || syncing ) {
 			return;
 		}
-
 		syncing = true;
 		try {
 			const settingsArea = document.querySelector(
@@ -32,34 +29,29 @@ export function createToolbarLifecycle( runtime ) {
 			) {
 				unmount();
 			}
-
 			if ( ! settingsArea || container?.isConnected ) {
 				return;
 			}
-
 			document.getElementById( CONTAINER_ID )?.remove();
 			container = document.createElement( 'div' );
 			container.id = CONTAINER_ID;
 			container.style.display = 'contents';
-			const publishButton = settingsArea.querySelector(
-				'.editor-post-publish-button__button, .editor-post-publish-panel__toggle'
+			settingsArea.insertBefore(
+				container,
+				settingsArea.querySelector(
+					'.editor-post-publish-button__button, .editor-post-publish-panel__toggle'
+				) || null
 			);
-			if ( publishButton ) {
-				settingsArea.insertBefore( container, publishButton );
-			} else {
-				settingsArea.appendChild( container );
-			}
 			root = mount( container );
 		} finally {
 			syncing = false;
 		}
-	}
+	};
 
-	function scheduleSync() {
+	const scheduleSync = () => {
 		if ( cleaned || syncing || frameId !== null ) {
 			return;
 		}
-
 		if ( typeof window.requestAnimationFrame === 'function' ) {
 			frameId = window.requestAnimationFrame( () => {
 				frameId = null;
@@ -68,7 +60,7 @@ export function createToolbarLifecycle( runtime ) {
 		} else {
 			sync();
 		}
-	}
+	};
 
 	const observer = new window.MutationObserver( scheduleSync );
 	observer.observe( document.body || document.documentElement, {
@@ -76,28 +68,23 @@ export function createToolbarLifecycle( runtime ) {
 		subtree: true,
 	} );
 
-	function cleanup() {
+	const cleanup = () => {
 		if ( cleaned ) {
 			return;
 		}
-
 		cleaned = true;
-		if (
-			frameId !== null &&
-			typeof window.cancelAnimationFrame === 'function'
-		) {
-			window.cancelAnimationFrame( frameId );
+		if ( frameId !== null ) {
+			window.cancelAnimationFrame?.( frameId );
 			frameId = null;
 		}
 		observer.disconnect();
 		window.removeEventListener( 'pagehide', cleanup );
 		window.removeEventListener( 'beforeunload', cleanup );
 		unmount();
-	}
+	};
 
 	window.addEventListener( 'pagehide', cleanup );
 	window.addEventListener( 'beforeunload', cleanup );
 	sync();
-
 	return cleanup;
 }

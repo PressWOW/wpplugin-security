@@ -1,7 +1,7 @@
 <?php
 /**
  * GENERATED FILE - DO NOT EDIT.
- * Source: scripts/templates/plugin-kernel/Feature_Settings.security.php.tpl
+ * Source: scripts/templates/plugin-kernel/Feature_Settings.validated.php.tpl
  * Regenerate with: scripts/sync-plugin-kernel
  */
 /**

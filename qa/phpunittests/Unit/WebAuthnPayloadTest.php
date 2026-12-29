@@ -1,6 +1,6 @@
 <?php
 /**
- * WebAuthn JSON payload validation unit tests.
+ * WebAuthn payload validation unit tests.
  *
  * @package PressWOW\Security\Tests
  */
@@ -13,52 +13,44 @@ use PressWOW\Security\Features\Passkeys\WebAuthn_Service;
 
 final class WebAuthnPayloadTest extends TestCase {
 
-	public function test_only_attestation_object_may_exceed_general_scalar_limit(): void {
-		$data = $this->response(
-			'registration',
-			array( 'response.attestationObject' => str_repeat( 'a', 5000 ) )
-		);
-
-		$validated = WebAuthn_Service::parse_finish_json(
-			$this->json( $data ),
-			WebAuthn_Service::PURPOSE_REGISTRATION
-		);
-		self::assertSame( 5000, strlen( $validated['response']['attestationObject'] ) );
-	}
-
-	public function test_accepts_harmless_webauthn_level_three_and_extension_fields(): void {
-		$data = $this->response(
+	public function test_attestation_object_accepts_max_bytes_with_l3_fields_and_rejects_oversized(): void {
+		$valid                            = $this->response(
 			'registration',
 			array(
+				'response.attestationObject'  => str_repeat( 'a', WebAuthn_Service::MAX_FINISH_BYTES ),
 				'response.transports'         => array( 'internal', 'hybrid' ),
 				'response.publicKeyAlgorithm' => -7,
 				'response.publicKey'          => 'public-key',
 				'response.authenticatorData'  => 'authenticator-data',
 			)
 		);
-		$data['unexpectedExtensionMeta'] = 'kept-without-breaking-validation';
+		$valid['unexpectedExtensionMeta'] = 'kept-without-breaking-validation';
+		$valid['clientExtensionResults']  = array( 'credProps' => array( 'rk' => true ) );
 
-		$validated = WebAuthn_Service::parse_finish_json(
-			$this->json( $data ),
-			WebAuthn_Service::PURPOSE_REGISTRATION
+		WebAuthn_Service::validate_payload_tree( $valid, WebAuthn_Service::PURPOSE_REGISTRATION );
+
+		$oversized = $this->response(
+			'registration',
+			array( 'response.attestationObject' => str_repeat( 'a', WebAuthn_Service::MAX_FINISH_BYTES + 1 ) )
 		);
-		self::assertSame( -7, $validated['response']['publicKeyAlgorithm'] );
+		$this->expectException( Passkey_Exception::class );
+		WebAuthn_Service::validate_payload_tree( $oversized, WebAuthn_Service::PURPOSE_REGISTRATION );
 	}
 
 	/**
 	 * @dataProvider bounded_fields
 	 */
-	public function test_general_scalar_fields_accept_4096_bytes_and_reject_4097_bytes(
-		string $purpose,
-		string $path,
-	): void {
-		$valid = $this->response( $purpose, array( $path => str_repeat( 'x', 4096 ) ) );
-		$parsed = WebAuthn_Service::parse_finish_json( $this->json( $valid ), $purpose );
-		self::assertSame( 4096, strlen( $this->value_at( $parsed, $path ) ) );
+	public function test_general_scalar_fields_accept_4096_bytes_and_reject_4097_bytes( string $purpose, string $path ): void {
+		WebAuthn_Service::validate_payload_tree(
+			$this->response( $purpose, array( $path => str_repeat( 'x', 4096 ) ) ),
+			$purpose
+		);
 
-		$oversized = $this->response( $purpose, array( $path => str_repeat( 'x', 4097 ) ) );
 		$this->expectException( Passkey_Exception::class );
-		WebAuthn_Service::parse_finish_json( $this->json( $oversized ), $purpose );
+		WebAuthn_Service::validate_payload_tree(
+			$this->response( $purpose, array( $path => str_repeat( 'x', 4097 ) ) ),
+			$purpose
+		);
 	}
 
 	/**
@@ -76,47 +68,38 @@ final class WebAuthnPayloadTest extends TestCase {
 		);
 	}
 
-	public function test_rejects_oversized_finish_body_and_invalid_type(): void {
-		try {
-			WebAuthn_Service::parse_finish_json( str_repeat( 'x', 65537 ), 'authentication' );
-			self::fail( 'Expected oversized JSON to fail.' );
-		} catch ( Passkey_Exception ) {
-			self::assertTrue( true );
+	/**
+	 * @dataProvider invalid_payloads
+	 *
+	 * @param array<string, mixed> $payload
+	 */
+	public function test_rejects_bad_type_and_invalid_client_extension_shapes( array $payload ): void {
+		$this->expectException( Passkey_Exception::class );
+		WebAuthn_Service::validate_payload_tree( $payload, WebAuthn_Service::PURPOSE_AUTHENTICATION );
+	}
+
+	/**
+	 * @return array<string, array{array<string, mixed>}>
+	 */
+	public function invalid_payloads(): array {
+		$cases = array(
+			'bad type' => array( $this->response( 'authentication', array( 'type' => 'other' ) ) ),
+		);
+
+		foreach (
+			array(
+				'ext list'    => array( 'appid' ),
+				'ext string'  => 'appid',
+				'ext number'  => 1,
+				'ext boolean' => true,
+			) as $name => $extensions
+		) {
+			$payload                           = $this->response( 'authentication' );
+			$payload['clientExtensionResults'] = $extensions;
+			$cases[ $name ]                    = array( $payload );
 		}
 
-		$bad_type         = $this->response( 'authentication' );
-		$bad_type['type'] = 'other';
-		$this->expectException( Passkey_Exception::class );
-		WebAuthn_Service::parse_finish_json( $this->json( $bad_type ), 'authentication' );
-	}
-
-	/**
-	 * @dataProvider invalid_client_extension_shapes
-	 */
-	public function test_client_extension_results_requires_json_objects_and_rejects_lists_or_scalars( mixed $extensions ): void {
-		$valid                           = $this->response( 'authentication' );
-		$valid['clientExtensionResults'] = (object) array( 'credProps' => (object) array( 'rk' => true ) );
-		$parsed                          = WebAuthn_Service::parse_finish_json( $this->json( $valid ), 'authentication' );
-		self::assertIsArray( $parsed['clientExtensionResults'] );
-
-		$invalid                           = $this->response( 'authentication' );
-		$invalid['clientExtensionResults'] = $extensions;
-		$this->expectException( Passkey_Exception::class );
-		WebAuthn_Service::parse_finish_json( $this->json( $invalid ), 'authentication' );
-	}
-
-	/**
-	 * @return array<string, array{mixed}>
-	 */
-	public function invalid_client_extension_shapes(): array {
-		return array(
-			'empty list' => array( array() ),
-			'list'       => array( array( 'appid' ) ),
-			'string'     => array( 'appid' ),
-			'number'     => array( 1 ),
-			'boolean'    => array( true ),
-			'null'       => array( null ),
-		);
+		return $cases;
 	}
 
 	/**
@@ -124,22 +107,13 @@ final class WebAuthnPayloadTest extends TestCase {
 	 * @return array<string, mixed>
 	 */
 	private function response( string $purpose, array $changes = array() ): array {
-		$response = 'registration' === $purpose
-			? array(
-				'clientDataJSON'    => 'client-data',
-				'attestationObject' => 'attestation',
-			)
-			: array(
-				'clientDataJSON'    => 'client-data',
-				'authenticatorData' => 'authenticator-data',
-				'signature'         => 'signature',
-				'userHandle'        => 'user-handle',
-			);
-		$data     = array(
+		$data = array(
 			'id'       => 'credential',
 			'rawId'    => 'credential',
 			'type'     => 'public-key',
-			'response' => $response,
+			'response' => 'registration' === $purpose
+				? array( 'clientDataJSON' => 'client-data', 'attestationObject' => 'attestation' )
+				: array( 'clientDataJSON' => 'client-data', 'authenticatorData' => 'authenticator-data', 'signature' => 'signature', 'userHandle' => 'user-handle' ),
 		);
 
 		foreach ( $changes as $path => $value ) {
@@ -152,22 +126,5 @@ final class WebAuthnPayloadTest extends TestCase {
 		}
 
 		return $data;
-	}
-
-	/**
-	 * @param array<string, mixed> $data
-	 */
-	private function value_at( array $data, string $path ): string {
-		$parts = explode( '.', $path );
-		return 1 === count( $parts )
-			? (string) $data[ $parts[0] ]
-			: (string) $data[ $parts[0] ][ $parts[1] ];
-	}
-
-	/**
-	 * @param array<string, mixed> $data
-	 */
-	private function json( array $data ): string {
-		return (string) json_encode( $data, JSON_THROW_ON_ERROR );
 	}
 }

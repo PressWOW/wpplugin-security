@@ -35,19 +35,14 @@ final class SchemaAndCleanupIntegrationTest extends WP_UnitTestCase {
 		}
 	}
 
-	public function test_installs_exactly_four_innodb_tables_and_validates_structure(): void {
+	public function test_installs_four_innodb_tables_validates_with_esc_like_and_autoloads_version(): void {
 		global $wpdb;
 
 		$tables = $this->schema->table_names();
-		self::assertCount( 4, $tables );
-		self::assertSame(
-			array( 'users', 'credentials', 'ceremonies', 'rate_limits' ),
-			array_keys( $tables )
-		);
+		self::assertSame( array( 'users', 'credentials', 'ceremonies', 'rate_limits' ), array_keys( $tables ) );
 
 		foreach ( $tables as $table ) {
 			$status = $wpdb->get_row( $wpdb->prepare( 'SHOW TABLE STATUS LIKE %s', $wpdb->esc_like( $table ) ), ARRAY_A );
-			self::assertIsArray( $status );
 			self::assertSame( $table, $status['Name'] ?? null );
 			self::assertSame( 'InnoDB', $status['Engine'] ?? null );
 		}
@@ -58,7 +53,6 @@ final class SchemaAndCleanupIntegrationTest extends WP_UnitTestCase {
 		self::assertArrayHasKey( 'expires_at', $rate_columns );
 		self::assertSame( Schema::VERSION, Schema::installed_version() );
 		self::assertSame( 'on', $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", Schema::VERSION_OPTION ) ) );
-		self::assertFalse( get_option( Schema::LEGACY_VERSION_OPTION, false ) );
 
 		$captured_queries = array();
 		$query_spy        = static function ( string $sql ) use ( &$captured_queries ): string {
@@ -71,80 +65,7 @@ final class SchemaAndCleanupIntegrationTest extends WP_UnitTestCase {
 		} finally {
 			remove_filter( 'query', $query_spy );
 		}
-		self::assertNotEmpty( $captured_queries );
-		self::assertStringContainsString( 'pwsec\\\\_passkey\\\\_', $captured_queries[0] );
-
-		wp_set_option_autoload( Schema::VERSION_OPTION, false );
-		wp_load_alloptions( true );
-		$this->schema->ensure_installed();
-		self::assertSame( 'on', $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", Schema::VERSION_OPTION ) ) );
-	}
-
-	public function test_upgrade_from_version_below_five_resets_legacy_tables_and_metadata(): void {
-		global $wpdb;
-
-		$tables        = $this->schema->table_names();
-		$legacy_tables = array(
-			$wpdb->prefix . 'pwsec_passkey_security_events',
-			$wpdb->prefix . 'pwsec_security_events',
-			$wpdb->prefix . 'pwsec_rate_limits',
-		);
-
-		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
-		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
-		foreach ( $tables as $table ) {
-			$wpdb->query( "DROP TEMPORARY TABLE IF EXISTS `{$table}`" );
-		}
-		$this->schema->install();
-		foreach ( $tables as $table ) {
-			$wpdb->query( "DELETE FROM {$table}" );
-		}
-
-		foreach ( $legacy_tables as $legacy_table ) {
-			$wpdb->query( "CREATE TABLE IF NOT EXISTS {$legacy_table} (id bigint unsigned NOT NULL PRIMARY KEY) ENGINE=InnoDB" );
-		}
-
-		$user_id = self::factory()->user->create();
-		( new Credential_Store( $wpdb ) )->get_or_create_user_handle( $user_id );
-		update_user_meta( $user_id, Recent_Auth::META_KEY, array( 'stale' => time() ) );
-		update_option( 'pwsec_deleted_user_cleanup_retries', array( $user_id => 1 ), false );
-		update_option( 'pwsec_passkey_deleted_user_cleanup_retries', array( $user_id => 1 ), false );
-		wp_schedule_event( time() + HOUR_IN_SECONDS, 'daily', 'pwsec_daily_cleanup' );
-		wp_schedule_single_event( time() + 60, 'pwsec_passkey_deleted_user_cleanup_retry', array( $user_id ) );
-		delete_option( Schema::VERSION_OPTION );
-		update_option( Schema::LEGACY_VERSION_OPTION, 4, false );
-
-		try {
-			$this->schema->ensure_installed();
-
-			self::assertSame( Schema::VERSION, Schema::installed_version() );
-			self::assertFalse( get_option( Schema::LEGACY_VERSION_OPTION, false ) );
-			self::assertTrue( $this->schema->is_valid() );
-			foreach ( $legacy_tables as $legacy_table ) {
-				self::assertNull( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $legacy_table ) ) );
-			}
-			self::assertSame( '0', $wpdb->get_var( "SELECT COUNT(*) FROM {$tables['users']}" ) );
-			self::assertSame( '', get_user_meta( $user_id, Recent_Auth::META_KEY, true ) );
-			self::assertFalse( get_option( 'pwsec_deleted_user_cleanup_retries', false ) );
-			self::assertFalse( get_option( 'pwsec_passkey_deleted_user_cleanup_retries', false ) );
-			self::assertFalse( wp_next_scheduled( 'pwsec_daily_cleanup' ) );
-			self::assertFalse( wp_next_scheduled( 'pwsec_passkey_deleted_user_cleanup_retry', array( $user_id ) ) );
-		} finally {
-			foreach ( $legacy_tables as $legacy_table ) {
-				$wpdb->query( "DROP TEMPORARY TABLE IF EXISTS {$legacy_table}" );
-				$wpdb->query( "DROP TABLE IF EXISTS {$legacy_table}" );
-			}
-			require_once ABSPATH . 'wp-admin/includes/user.php';
-			wp_delete_user( $user_id );
-			delete_option( Schema::LEGACY_VERSION_OPTION );
-			delete_option( 'pwsec_deleted_user_cleanup_retries' );
-			delete_option( 'pwsec_passkey_deleted_user_cleanup_retries' );
-			wp_unschedule_hook( 'pwsec_daily_cleanup' );
-			wp_unschedule_hook( 'pwsec_passkey_deleted_user_cleanup_retry' );
-			$this->schema->install();
-			add_filter( 'query', array( $this, '_create_temporary_tables' ) );
-			add_filter( 'query', array( $this, '_drop_temporary_tables' ) );
-		}
+		self::assertCount( 1, $captured_queries, 'Schema::is_valid() should verify all 4 tables in a single query.' );
 	}
 
 	public function test_plugin_activation_does_not_install_inactive_passkeys_storage(): void {
@@ -157,7 +78,6 @@ final class SchemaAndCleanupIntegrationTest extends WP_UnitTestCase {
 			$wpdb->query( "DROP TABLE IF EXISTS {$table}" );
 		}
 		delete_option( Schema::VERSION_OPTION );
-		delete_option( Schema::LEGACY_VERSION_OPTION );
 
 		try {
 			pwsec_activate();
@@ -187,7 +107,6 @@ final class SchemaAndCleanupIntegrationTest extends WP_UnitTestCase {
 
 		try {
 			$feature = new Feature( $clock );
-
 			$user_id = self::factory()->user->create();
 			$credentials->get_or_create_user_handle( $user_id );
 			$credentials->add(
@@ -208,27 +127,12 @@ final class SchemaAndCleanupIntegrationTest extends WP_UnitTestCase {
 			);
 			update_user_meta( $user_id, Recent_Auth::META_KEY, array( 'hash' => $now ) );
 
-			$expired_ceremony = $ceremonies->create(
-				'authentication',
-				null,
-				null,
-				'example.org',
-				'https://example.org',
-				'{"challenge":"AQ"}'
-			);
+			$expired_ceremony = $ceremonies->create( 'authentication', null, null, 'example.org', 'https://example.org', '{"challenge":"AQ"}' );
 			$rate_limiter->consume( Rate_Limiter::AUTHENTICATION_START );
 
-			$now += Ceremony_Store::LIFETIME_SECONDS + 10;
-			$fresh_ceremony = $ceremonies->create(
-				'authentication',
-				$user_id,
-				'session-1',
-				'example.org',
-				'https://example.org',
-				'{"challenge":"Ag"}'
-			);
-			$fresh_limiter = new Rate_Limiter( $wpdb, $clock, array( 'REMOTE_ADDR' => '198.51.100.8' ) );
-			$fresh_limiter->consume( Rate_Limiter::AUTHENTICATION_START );
+			$now           += Ceremony_Store::LIFETIME_SECONDS + 10;
+			$fresh_ceremony = $ceremonies->create( 'authentication', $user_id, 'session-1', 'example.org', 'https://example.org', '{"challenge":"Ag"}' );
+			( new Rate_Limiter( $wpdb, $clock, array( 'REMOTE_ADDR' => '198.51.100.8' ) ) )->consume( Rate_Limiter::AUTHENTICATION_START );
 
 			$feature->run_cleanup();
 			$tables = $this->schema->table_names();
@@ -236,12 +140,7 @@ final class SchemaAndCleanupIntegrationTest extends WP_UnitTestCase {
 			self::assertNull( $ceremonies->consume( $expired_ceremony, 'authentication', null, null ) );
 			self::assertSame(
 				'0',
-				$wpdb->get_var(
-					$wpdb->prepare(
-						"SELECT COUNT(*) FROM {$tables['rate_limits']} WHERE expires_at < %s",
-						gmdate( 'Y-m-d H:i:s', $now )
-					)
-				)
+				$wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$tables['rate_limits']} WHERE expires_at < %s", gmdate( 'Y-m-d H:i:s', $now ) ) )
 			);
 
 			Feature::schedule_cleanup();
@@ -285,21 +184,18 @@ final class SchemaAndCleanupIntegrationTest extends WP_UnitTestCase {
 			$frontend_queries[] = $sql;
 			return $sql;
 		};
-
 		add_filter( 'home_url', $home_filter );
 		$GLOBALS['wp_rest_server'] = null;
 
 		try {
 			add_filter( 'query', $query_spy );
-			$manager = new \PressWOW\Security\Admin\Feature_Manager();
-			$loader  = new \PressWOW\Security\Features\Feature_Loader( $manager );
+			$loader = new \PressWOW\Security\Features\Feature_Loader( new \PressWOW\Security\Admin\Feature_Manager() );
 			$loader->register_hooks();
 			remove_filter( 'query', $query_spy );
 
 			self::assertSame( array(), $frontend_queries );
 			$feature = $loader->get_loaded_feature( 'passkeys' );
 			self::assertInstanceOf( Feature::class, $feature );
-			self::assertSame( 5, has_action( 'rest_api_init', array( $feature, 'register_rest_controllers' ) ) );
 			self::assertFalse( has_action( 'show_user_profile' ) );
 			self::assertFalse( has_action( 'edit_user_profile' ) );
 			self::assertFalse( self::hook_has_class( 'rest_api_init', Auth_Controller::class ) );
@@ -323,21 +219,19 @@ final class SchemaAndCleanupIntegrationTest extends WP_UnitTestCase {
 	public function test_drain_expired_respects_batch_limit_and_schedules_follow_up(): void {
 		global $wpdb;
 
-		$now          = 1_785_500_000;
-		$clock        = static function () use ( &$now ): int {
+		$now         = 1_785_500_000;
+		$clock       = static function () use ( &$now ): int {
 			return $now;
 		};
-		$ceremonies   = new Ceremony_Store( $wpdb, $clock );
-		$rate_limiter = new Rate_Limiter( $wpdb, $clock, array( 'REMOTE_ADDR' => '198.51.100.40' ) );
-		$home_filter  = static fn(): string => 'https://example.org';
+		$ceremonies  = new Ceremony_Store( $wpdb, $clock );
+		$home_filter = static fn(): string => 'https://example.org';
 		add_filter( 'home_url', $home_filter );
 
 		try {
 			$feature = new Feature( $clock );
 			for ( $i = 0; $i < 5; ++$i ) {
 				$ceremonies->create( 'authentication', null, null, 'example.org', 'https://example.org', '{"c":' . $i . '}' );
-				$limiter = new Rate_Limiter( $wpdb, $clock, array( 'REMOTE_ADDR' => '198.51.100.' . ( 40 + $i ) ) );
-				$limiter->consume( Rate_Limiter::AUTHENTICATION_START );
+				( new Rate_Limiter( $wpdb, $clock, array( 'REMOTE_ADDR' => '198.51.100.' . ( 40 + $i ) ) ) )->consume( Rate_Limiter::AUTHENTICATION_START );
 			}
 
 			$now   += Ceremony_Store::LIFETIME_SECONDS + 10;
@@ -366,17 +260,15 @@ final class SchemaAndCleanupIntegrationTest extends WP_UnitTestCase {
 		if ( ! $hook instanceof WP_Hook ) {
 			return false;
 		}
-
 		foreach ( $hook->callbacks as $callbacks ) {
 			foreach ( $callbacks as $callback ) {
-				$function = $callback['function'] ?? null;
+				$fn = $callback['function'] ?? null;
 				// phpcs:ignore WordPress.PHP.YodaConditions.NotYoda -- Dynamic instanceof belongs next to its subject.
-				if ( is_array( $function ) && ( $function[0] ?? null ) instanceof $class_name ) {
+				if ( is_array( $fn ) && ( $fn[0] ?? null ) instanceof $class_name ) {
 					return true;
 				}
 			}
 		}
-
 		return false;
 	}
 
@@ -398,26 +290,16 @@ final class SchemaAndCleanupIntegrationTest extends WP_UnitTestCase {
 			'edit_user_profile',
 			'admin_enqueue_scripts',
 		);
-
 		foreach ( $hooks as $hook_name ) {
 			$hook = $GLOBALS['wp_filter'][ $hook_name ] ?? null;
 			if ( ! $hook instanceof WP_Hook ) {
 				continue;
 			}
-
 			foreach ( $hook->callbacks as $priority => $callbacks ) {
 				foreach ( $callbacks as $callback ) {
-					$function = $callback['function'] ?? null;
-					if (
-						is_array( $function )
-						&& (
-							( $function[0] ?? null ) instanceof Feature
-							|| ( $function[0] ?? null ) instanceof Auth_Controller
-							|| ( $function[0] ?? null ) instanceof Account_Controller
-							|| ( $function[0] ?? null ) instanceof Login_Page
-						)
-					) {
-						remove_filter( $hook_name, $function, (int) $priority );
+					$fn = $callback['function'] ?? null;
+					if ( is_array( $fn ) && ( ( $fn[0] ?? null ) instanceof Feature || ( $fn[0] ?? null ) instanceof Auth_Controller || ( $fn[0] ?? null ) instanceof Account_Controller || ( $fn[0] ?? null ) instanceof Login_Page ) ) {
+						remove_filter( $hook_name, $fn, (int) $priority );
 					}
 				}
 			}

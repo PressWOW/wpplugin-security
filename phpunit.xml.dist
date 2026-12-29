@@ -3,11 +3,9 @@
 	<testsuites>
 		<testsuite name="PressWOW Security Integration">
 			<directory>tests/phpunit</directory>
-			<exclude>tests/phpunit/multilingual</exclude>
 		</testsuite>
 		<testsuite name="PressWOW Security Unit">
 			<directory suffix="Test.php">qa/phpunittests/Unit</directory>
-			<exclude>qa/phpunittests/Unit/ConsoleUpdateClientTest.php</exclude>
 		</testsuite>
 	</testsuites>
 	<coverage>

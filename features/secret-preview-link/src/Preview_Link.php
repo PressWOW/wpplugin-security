@@ -20,21 +20,16 @@ final class Preview_Link {
 	private Closure $nocache_writer;
 
 	/**
-	 * @param (Closure(string): void)|null $header_writer  Header writer override for tests.
-	 * @param (Closure(): void)|null       $nocache_writer No-cache writer override for tests.
+	 * @param (Closure(string): void)|null $header_writer
+	 * @param (Closure(): void)|null       $nocache_writer
 	 */
-	public function __construct(
-		?Closure $header_writer = null,
-		?Closure $nocache_writer = null,
-	) {
-		$this->header_writer  = $header_writer
-		?? static function ( string $header ): void {
+	public function __construct( ?Closure $header_writer = null, ?Closure $nocache_writer = null ) {
+		$this->header_writer  = $header_writer ?? static function ( string $header ): void {
 			if ( ! headers_sent() ) {
 				header( $header, true );
 			}
 		};
-		$this->nocache_writer = $nocache_writer
-		?? static function (): void {
+		$this->nocache_writer = $nocache_writer ?? static function (): void {
 			nocache_headers();
 		};
 	}
@@ -57,21 +52,8 @@ final class Preview_Link {
 			'p'      => $post->ID,
 			'access' => $this->generate_token( $post ),
 		);
-
-		/**
-		 * Filters query arguments added to a generated secret preview URL.
-		 *
-		 * Non-array return values are ignored, and canonical `p` and `access`
-		 * parameters are always reasserted afterward.
-		 *
-		 * @param array<string, mixed> $canonical Canonical query arguments (`p`, `access`).
-		 * @param WP_Post              $post      Target post object.
-		 */
-		$filtered       = apply_filters( 'pwsec_secret_preview_link_query_args', $canonical, $post );
-		$args           = is_array( $filtered ) ? $filtered : $canonical;
-		$args['p']      = $canonical['p'];
-		$args['access'] = $canonical['access'];
-
+		$filtered  = apply_filters( 'pwsec_secret_preview_link_query_args', $canonical, $post );
+		$args      = is_array( $filtered ) ? array_merge( $filtered, $canonical ) : $canonical;
 		return add_query_arg( $args, home_url( '/' ) );
 	}
 
@@ -81,16 +63,8 @@ final class Preview_Link {
 
 	public function override_main_query(): void {
 		$source = $this->resolve_preview_post();
-		if ( null === $source ) {
-			return;
-		}
-
 		global $post, $wp_query, $wp_the_query;
-		if (
-			! $wp_query instanceof WP_Query
-			|| ! $wp_the_query instanceof WP_Query
-			|| $wp_query !== $wp_the_query
-		) {
+		if ( null === $source || ! $wp_query instanceof WP_Query || $wp_query !== $wp_the_query ) {
 			return;
 		}
 
@@ -129,20 +103,8 @@ final class Preview_Link {
 	private function resolve_preview_post(): ?WP_Post {
 		$raw_post_id = $_GET['p'] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$raw_access  = $_GET['access'] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		if ( ! is_scalar( $raw_post_id ) || ! is_scalar( $raw_access ) ) {
-			return null;
-		}
-
-		$post_id = absint( $raw_post_id );
-		if ( $post_id < 1 ) {
-			return null;
-		}
-
-		$post = get_post( $post_id );
-		if ( ! $post instanceof WP_Post ) {
-			return null;
-		}
-
-		return $this->is_valid_token( $post, (string) wp_unslash( $raw_access ) ) ? $post : null;
+		$post_id     = is_scalar( $raw_post_id ) ? absint( $raw_post_id ) : 0;
+		$post        = $post_id > 0 && is_scalar( $raw_access ) ? get_post( $post_id ) : null;
+		return $post instanceof WP_Post && $this->is_valid_token( $post, (string) wp_unslash( $raw_access ) ) ? $post : null;
 	}
 }

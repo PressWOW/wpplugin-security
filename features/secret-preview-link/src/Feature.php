@@ -11,6 +11,7 @@ namespace PressWOW\Security\Features\SecretPreviewLink;
 
 use PressWOW\Security\Contracts\Admin_Feature_Interface;
 use PressWOW\Security\Contracts\Feature_Interface;
+use PressWOW\Security\Plugin;
 use WP_Post;
 use WP_Post_Type;
 
@@ -22,9 +23,9 @@ final class Feature implements Feature_Interface, Admin_Feature_Interface {
 
 	private const EDITOR_HANDLE = 'pwsec-secret-preview-link-editor';
 
-	private Preview_Link $preview_link;
+	private readonly Preview_Link $preview_link;
 
-	private Endpoints $endpoints;
+	private readonly Endpoints $endpoints;
 
 	public function __construct() {
 		$this->preview_link = new Preview_Link();
@@ -43,76 +44,35 @@ final class Feature implements Feature_Interface, Admin_Feature_Interface {
 	}
 
 	public function register_script_modules(): void {
-		$path = PWSEC_PATH . 'features/secret-preview-link/assets/js/entity-actions.js';
-		if ( ! is_file( $path ) ) {
-			return;
+		$relative = 'features/secret-preview-link/assets/js/entity-actions.js';
+		if ( is_file( PWSEC_PATH . $relative ) ) {
+			wp_register_script_module( self::ENTITY_ACTION_SCRIPT_MODULE, PWSEC_URL . $relative, array(), PWSEC_VERSION );
 		}
-
-		wp_register_script_module(
-			self::ENTITY_ACTION_SCRIPT_MODULE,
-			PWSEC_URL . 'features/secret-preview-link/assets/js/entity-actions.js',
-			array(),
-			PWSEC_VERSION
-		);
 	}
 
 	public function register_entity_actions(): void {
-		$post_types = get_post_types( array( 'show_in_rest' => true ), 'objects' );
-		foreach ( $post_types as $post_type ) {
-			if (
-				! $post_type instanceof WP_Post_Type
-				|| ! is_post_type_viewable( $post_type )
-				|| ! current_user_can( $post_type->cap->edit_posts )
-			) {
-				continue;
-			}
+		$action = array(
+			array(
+				'id'           => self::ENTITY_ACTION_ID,
+				'label'        => __( 'Copy Secret Preview Link', 'presswow-security' ),
+				'supportsBulk' => false,
+			),
+		);
 
-			wp_register_entity_actions(
-				'presswow-security',
-				'postType',
-				$post_type->name,
-				array(
-					array(
-						'id'           => self::ENTITY_ACTION_ID,
-						'label'        => __( 'Copy Secret Preview Link', 'presswow-security' ),
-						'supportsBulk' => false,
-					),
-				),
-				self::ENTITY_ACTION_SCRIPT_MODULE
-			);
+		foreach ( get_post_types( array( 'show_in_rest' => true ), 'objects' ) as $post_type ) {
+			if ( $post_type instanceof WP_Post_Type && is_post_type_viewable( $post_type ) && current_user_can( $post_type->cap->edit_posts ) ) {
+				wp_register_entity_actions( 'presswow-security', 'postType', $post_type->name, $action, self::ENTITY_ACTION_SCRIPT_MODULE );
+			}
 		}
 	}
 
 	public function enqueue_editor_assets(): void {
-		$asset_path  = PWSEC_PATH . 'features/secret-preview-link/build/editor/index.asset.php';
-		$script_path = PWSEC_PATH . 'features/secret-preview-link/build/editor/index.js';
-		if ( ! is_file( $asset_path ) || ! is_file( $script_path ) ) {
-			return;
-		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only editor screen context.
+		$post_id = isset( $_GET['post'] ) && is_scalar( $_GET['post'] ) ? absint( $_GET['post'] ) : 0;
+		$post    = get_post() ?? ( $post_id > 0 ? get_post( $post_id ) : null );
 
-		$asset = require $asset_path;
-		if (
-			! is_array( $asset )
-			|| ! isset( $asset['dependencies'], $asset['version'] )
-			|| ! is_array( $asset['dependencies'] )
-			|| ! is_string( $asset['version'] )
-		) {
-			return;
-		}
-
-		wp_enqueue_script(
-			self::EDITOR_HANDLE,
-			PWSEC_URL . 'features/secret-preview-link/build/editor/index.js',
-			$asset['dependencies'],
-			$asset['version'],
-			array(
-				'in_footer' => true,
-				'strategy'  => 'defer',
-			)
-		);
-
-		$post = $this->get_editor_post();
-		wp_localize_script(
+		Plugin::enqueue_built_script(
+			'features/secret-preview-link/build/editor/index',
 			self::EDITOR_HANDLE,
 			'pwsecSecretPreview',
 			array(
@@ -122,17 +82,5 @@ final class Feature implements Feature_Interface, Admin_Feature_Interface {
 				'restNonce'   => wp_create_nonce( 'wp_rest' ),
 			)
 		);
-	}
-
-	private function get_editor_post(): ?WP_Post {
-		$post = get_post();
-		if ( $post instanceof WP_Post ) {
-			return $post;
-		}
-
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only editor screen context.
-		$post_id = isset( $_GET['post'] ) && is_scalar( $_GET['post'] ) ? absint( $_GET['post'] ) : 0;
-
-		return 0 < $post_id ? get_post( $post_id ) : null;
 	}
 }

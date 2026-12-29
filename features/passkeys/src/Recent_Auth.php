@@ -18,24 +18,17 @@ final class Recent_Auth {
 
 	public const META_KEY = '_pwsec_recent_authentication';
 
-	/**
-	 * @var Closure(): int
-	 */
-	private Closure $now;
+	/** @var Closure(): int */
+	private readonly Closure $now;
+
+	/** @var Closure(): string */
+	private readonly Closure $session_token_provider;
 
 	/**
-	 * @var Closure(): string
+	 * @param (Closure(): int)|null    $now
+	 * @param (Closure(): string)|null $session_token_provider
 	 */
-	private Closure $session_token_provider;
-
-	/**
-	 * @param (Closure(): int)|null    $now                    Optional UTC timestamp provider.
-	 * @param (Closure(): string)|null $session_token_provider Optional WordPress session token provider.
-	 */
-	public function __construct(
-		?Closure $now = null,
-		?Closure $session_token_provider = null,
-	) {
+	public function __construct( ?Closure $now = null, ?Closure $session_token_provider = null ) {
 		$this->now                    = $now ?? static fn(): int => time();
 		$this->session_token_provider = $session_token_provider ?? static fn(): string => wp_get_session_token();
 	}
@@ -46,10 +39,8 @@ final class Recent_Auth {
 
 	public function confirm_password( WP_User $user, string $password ): void {
 		if (
-			$user->ID < 1
-			|| get_current_user_id() !== $user->ID
-			|| '' === $password
-			|| strlen( $password ) > 4096
+			$user->ID < 1 || get_current_user_id() !== $user->ID
+			|| '' === $password || strlen( $password ) > 4096
 			|| ! wp_check_password( $password, (string) $user->user_pass, $user->ID )
 		) {
 			throw new Passkey_Exception( 'Authentication could not be confirmed.' );
@@ -63,10 +54,9 @@ final class Recent_Auth {
 	}
 
 	public function establish_for_session( int $user_id, string $session_token ): void {
-		if ( $user_id < 1 || get_current_user_id() !== $user_id ) {
+		if ( $user_id < 1 || get_current_user_id() !== $user_id || ! self::is_valid_session_token( $session_token ) ) {
 			throw new Passkey_Exception( 'Authentication could not be confirmed.' );
 		}
-		self::assert_session_token( $session_token );
 
 		$now                  = ( $this->now )();
 		$proofs               = $this->proofs( $user_id, $now );
@@ -83,21 +73,14 @@ final class Recent_Auth {
 
 	public function is_recent( int $user_id ): bool {
 		$token = ( $this->session_token_provider )();
-		if ( ! self::is_valid_session_token( $token ) ) {
-			return false;
-		}
-
-		return $this->is_recent_for_session( $user_id, $token );
+		return self::is_valid_session_token( $token ) && $this->is_recent_for_session( $user_id, $token );
 	}
 
 	public function is_recent_for_session( int $user_id, string $session_token ): bool {
-		if ( $user_id < 1 || get_current_user_id() !== $user_id || ! self::is_valid_session_token( $session_token ) ) {
-			return false;
-		}
-
-		$proof_key = hash( 'sha256', $session_token );
-		$proofs    = $this->proofs( $user_id, ( $this->now )() );
-		return isset( $proofs[ $proof_key ] );
+		return $user_id > 0
+		&& get_current_user_id() === $user_id
+		&& self::is_valid_session_token( $session_token )
+		&& isset( $this->proofs( $user_id, ( $this->now )() )[ hash( 'sha256', $session_token ) ] );
 	}
 
 	public function require_recent( int $user_id ): void {
@@ -106,9 +89,7 @@ final class Recent_Auth {
 		}
 	}
 
-	/**
-	 * @return array<string, int>
-	 */
+	/** @return array<string, int> */
 	private function proofs( int $user_id, int $now ): array {
 		$stored = get_user_meta( $user_id, self::META_KEY, true );
 		if ( ! is_array( $stored ) ) {
@@ -116,36 +97,26 @@ final class Recent_Auth {
 		}
 
 		$proofs = array();
-		foreach ( $stored as $session_hash => $authenticated_at ) {
-			if (
-				is_string( $session_hash )
-				&& 64 === strlen( $session_hash )
-				&& ctype_xdigit( $session_hash )
-				&& is_numeric( $authenticated_at )
-				&& $now - (int) $authenticated_at >= 0
-				&& $now - (int) $authenticated_at <= self::MAX_AGE_SECONDS
-			) {
-				$proofs[ strtolower( $session_hash ) ] = (int) $authenticated_at;
+		foreach ( $stored as $hash => $authenticated_at ) {
+			if ( is_string( $hash ) && 64 === strlen( $hash ) && ctype_xdigit( $hash ) && is_numeric( $authenticated_at ) ) {
+				$age = $now - (int) $authenticated_at;
+				if ( $age >= 0 && $age <= self::MAX_AGE_SECONDS ) {
+					$proofs[ strtolower( $hash ) ] = (int) $authenticated_at;
+				}
 			}
 		}
-
 		return $proofs;
 	}
 
 	private function current_session_token(): string {
 		$token = ( $this->session_token_provider )();
-		self::assert_session_token( $token );
-
+		if ( ! self::is_valid_session_token( $token ) ) {
+			throw new Passkey_Exception( 'Authentication could not be confirmed.' );
+		}
 		return $token;
 	}
 
 	private static function is_valid_session_token( mixed $token ): bool {
 		return is_string( $token ) && '' !== $token && strlen( $token ) <= 4096;
-	}
-
-	private static function assert_session_token( mixed $token ): void {
-		if ( ! self::is_valid_session_token( $token ) ) {
-			throw new Passkey_Exception( 'Authentication could not be confirmed.' );
-		}
 	}
 }

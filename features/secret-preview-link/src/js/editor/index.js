@@ -1,7 +1,3 @@
-/**
- * Secret Preview Link block-editor toolbar action.
- */
-
 /* eslint-disable import/no-unresolved, import/no-extraneous-dependencies -- WordPress provides these dependency-extracted packages in the editor runtime. */
 
 import apiFetch from '@wordpress/api-fetch';
@@ -18,16 +14,21 @@ import { createToolbarLifecycle } from './toolbar-lifecycle';
 let activeCleanup = null;
 
 export function initializeEditor( config ) {
+	const showError = ( message ) =>
+		dispatch( noticesStore ).createErrorNotice( message, {
+			type: 'snackbar',
+			id: 'pwsec-secret-preview-error',
+		} );
+
 	async function handleCopyClick() {
 		const postId =
 			select( editorStore ).getCurrentPostId() || config.postId;
 		if ( ! postId ) {
-			dispatch( noticesStore ).createErrorNotice(
+			showError(
 				__(
 					'Save the post first to generate a preview link.',
 					'presswow-security'
-				),
-				{ type: 'snackbar', id: 'pwsec-secret-preview-error' }
+				)
 			);
 			return;
 		}
@@ -36,8 +37,8 @@ export function initializeEditor( config ) {
 		try {
 			url = await resolvePreviewUrl( postId, config, apiFetch );
 		} catch ( error ) {
-			const message =
-				404 === error?.data?.status
+			showError(
+				error?.data?.status === 404
 					? __(
 							'Save the post first to generate a preview link.',
 							'presswow-security'
@@ -45,11 +46,8 @@ export function initializeEditor( config ) {
 					: __(
 							'Could not generate preview link.',
 							'presswow-security'
-						);
-			dispatch( noticesStore ).createErrorNotice( message, {
-				type: 'snackbar',
-				id: 'pwsec-secret-preview-error',
-			} );
+						)
+			);
 			return;
 		}
 
@@ -65,31 +63,14 @@ export function initializeEditor( config ) {
 					type: 'snackbar',
 					id: 'pwsec-secret-preview-copied',
 					actions: [
-						{
-							url,
-							label: __( 'Open link', 'presswow-security' ),
-						},
+						{ url, label: __( 'Open link', 'presswow-security' ) },
 					],
 				}
 			);
 			return;
 		}
-
-		dispatch( noticesStore ).createErrorNotice(
-			__( 'Could not copy link to clipboard.', 'presswow-security' ),
-			{ type: 'snackbar', id: 'pwsec-secret-preview-error' }
-		);
-	}
-
-	function SecretPreviewButton() {
-		return (
-			<Button
-				icon={ linkIcon }
-				label={ __( 'Copy secret preview link', 'presswow-security' ) }
-				showTooltip
-				size="compact"
-				onClick={ handleCopyClick }
-			/>
+		showError(
+			__( 'Could not copy link to clipboard.', 'presswow-security' )
 		);
 	}
 
@@ -99,7 +80,18 @@ export function initializeEditor( config ) {
 		window,
 		mount: ( container ) => {
 			const root = createRoot( container );
-			root.render( <SecretPreviewButton /> );
+			root.render(
+				<Button
+					icon={ linkIcon }
+					label={ __(
+						'Copy secret preview link',
+						'presswow-security'
+					) }
+					showTooltip
+					size="compact"
+					onClick={ handleCopyClick }
+				/>
+			);
 			return root;
 		},
 	} );
@@ -107,7 +99,6 @@ export function initializeEditor( config ) {
 		cleanup();
 		activeCleanup = null;
 	};
-
 	return activeCleanup;
 }
 

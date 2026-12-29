@@ -18,9 +18,7 @@ final readonly class Credential {
 
 	private const MAX_CREDENTIAL_SOURCE_BYTES = 1048576;
 
-	/**
-	 * @param array<int, string> $transports
-	 */
+	/** @param array<int, string> $transports */
 	public function __construct(
 		public ?int $id,
 		public int $user_id,
@@ -39,43 +37,40 @@ final readonly class Credential {
 	) {
 		if (
 			$user_id < 1
-			|| '' === $credential_id
-			|| strlen( $credential_id ) > self::MAX_CREDENTIAL_ID_BYTES
-			|| '' === $credential_source
-			|| strlen( $credential_source ) > self::MAX_CREDENTIAL_SOURCE_BYTES
+			|| '' === $credential_id || strlen( $credential_id ) > self::MAX_CREDENTIAL_ID_BYTES
+			|| '' === $credential_source || strlen( $credential_source ) > self::MAX_CREDENTIAL_SOURCE_BYTES
+			|| $signature_counter < 0
+			|| $counter_revision < 0
+			|| ( $backup_state && ! $backup_eligible )
+			|| ( null !== $aaguid && 16 !== strlen( $aaguid ) )
+			|| ( null !== $authenticator_attachment && ! in_array( $authenticator_attachment, array( 'platform', 'cross-platform' ), true ) )
+			|| mb_strlen( $label ) > 100
 		) {
-			throw new InvalidArgumentException( 'A credential requires an owner, identifier, and source.' );
-		}
-
-		if ( $signature_counter < 0 ) {
-			throw new InvalidArgumentException( 'A credential counter cannot be negative.' );
-		}
-
-		if ( $counter_revision < 0 ) {
-			throw new InvalidArgumentException( 'A credential counter revision cannot be negative.' );
-		}
-
-		if ( $backup_state && ! $backup_eligible ) {
-			throw new InvalidArgumentException( 'Backup state requires backup eligibility.' );
-		}
-
-		if ( null !== $aaguid && 16 !== strlen( $aaguid ) ) {
-			throw new InvalidArgumentException( 'An AAGUID must contain exactly 16 bytes.' );
-		}
-
-		if (
-			null !== $authenticator_attachment
-			&& ! in_array( $authenticator_attachment, array( 'platform', 'cross-platform' ), true )
-		) {
-			throw new InvalidArgumentException( 'The authenticator attachment is invalid.' );
-		}
-
-		if ( mb_strlen( $label ) > 100 ) {
-			throw new InvalidArgumentException( 'A passkey label cannot exceed 100 characters.' );
+			throw new InvalidArgumentException( 'The passkey credential properties are invalid.' );
 		}
 	}
 
 	public function lookup_hash(): string {
 		return hash( 'sha256', $this->credential_id, true );
+	}
+
+	/** @param array<string, mixed> $changes Property overrides. */
+	public function with( array $changes ): self {
+		return new self(
+			array_key_exists( 'id', $changes ) ? $changes['id'] : $this->id,
+			$changes['user_id'] ?? $this->user_id,
+			$changes['credential_id'] ?? $this->credential_id,
+			$changes['credential_source'] ?? $this->credential_source,
+			$changes['signature_counter'] ?? $this->signature_counter,
+			$changes['transports'] ?? $this->transports,
+			array_key_exists( 'authenticator_attachment', $changes ) ? $changes['authenticator_attachment'] : $this->authenticator_attachment,
+			$changes['backup_eligible'] ?? $this->backup_eligible,
+			$changes['backup_state'] ?? $this->backup_state,
+			array_key_exists( 'aaguid', $changes ) ? $changes['aaguid'] : $this->aaguid,
+			$changes['label'] ?? $this->label,
+			$changes['created_at'] ?? $this->created_at,
+			array_key_exists( 'last_used_at', $changes ) ? $changes['last_used_at'] : $this->last_used_at,
+			$changes['counter_revision'] ?? $this->counter_revision
+		);
 	}
 }

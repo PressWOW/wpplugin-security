@@ -16,41 +16,25 @@ use PressWOW\Security\Features\Feature_Loader;
 use WP_HTTP_Response;
 use WP_REST_Request;
 
-/**
- * Plugin singleton and service container.
- */
 final class Plugin {
 
 	public const ABILITY_CATEGORY = 'presswow-security';
 
 	private static ?Plugin $instance = null;
 
-	/**
-	 * Registered services.
-	 *
-	 * @var array<string, object>
-	 */
+	/** @var array<string, object> */
 	private array $services = array();
 
 	private bool $initialized = false;
 
 	public static function instance(): self {
-		if ( null === self::$instance ) {
-			self::$instance = new self();
-		}
-
-		return self::$instance;
+		return self::$instance ??= new self();
 	}
 
 	private function __construct() {}
 
 	private function __clone() {}
 
-	/**
-	 * Initialize services once.
-	 *
-	 * @return void
-	 */
 	public function init(): void {
 		if ( $this->initialized ) {
 			return;
@@ -70,14 +54,6 @@ final class Plugin {
 		}
 	}
 
-	/**
-	 * Ensure PressWOW Security REST responses carry `no-store` cache headers.
-	 *
-	 * @param mixed $response Outgoing REST response.
-	 * @param mixed $server   REST server instance.
-	 * @param mixed $request  Incoming REST request.
-	 * @return mixed
-	 */
 	public function add_rest_no_store_headers( mixed $response, mixed $server = null, mixed $request = null ): mixed {
 		unset( $server );
 		if ( ! $response instanceof WP_HTTP_Response || ! $request instanceof WP_REST_Request ) {
@@ -95,11 +71,6 @@ final class Plugin {
 		return $response;
 	}
 
-	/**
-	 * Register the shared PressWOW Security ability category.
-	 *
-	 * @return void
-	 */
 	public function register_ability_category(): void {
 		wp_register_ability_category(
 			self::ABILITY_CATEGORY,
@@ -110,13 +81,62 @@ final class Plugin {
 		);
 	}
 
-	/**
-	 * Get a registered service.
-	 *
-	 * @param string $name Service key.
-	 * @return object|null
-	 */
 	public function get_service( string $name ): ?object {
 		return $this->services[ $name ] ?? null;
+	}
+
+	/**
+	 * Enqueue a `@wordpress/scripts`-compiled entry and optional companion stylesheet.
+	 *
+	 * @param string               $relative_base Path without extension relative to `PWSEC_PATH`.
+	 * @param string               $handle        WordPress asset handle.
+	 * @param string               $global_name   Window global name for JSON configuration.
+	 * @param array<string, mixed> $data          Configuration payload.
+	 * @param bool                 $with_style    Whether to also enqueue matching `.css` if present.
+	 */
+	public static function enqueue_built_script(
+		string $relative_base,
+		string $handle,
+		string $global_name,
+		array $data,
+		bool $with_style = false,
+	): bool {
+		$script_path = PWSEC_PATH . $relative_base . '.js';
+		$asset_path  = PWSEC_PATH . $relative_base . '.asset.php';
+		if ( ! is_readable( $script_path ) || ! is_readable( $asset_path ) ) {
+			return false;
+		}
+
+		$asset = require $asset_path;
+		if ( ! is_array( $asset ) || ! is_array( $asset['dependencies'] ?? null ) || ! is_string( $asset['version'] ?? null ) ) {
+			return false;
+		}
+
+		wp_enqueue_script(
+			$handle,
+			PWSEC_URL . $relative_base . '.js',
+			$asset['dependencies'],
+			$asset['version'],
+			array(
+				'in_footer' => true,
+				'strategy'  => 'defer',
+			)
+		);
+		wp_add_inline_script(
+			$handle,
+			'window.' . $global_name . '=' . wp_json_encode( $data, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) . ';',
+			'before'
+		);
+
+		if ( $with_style && is_readable( PWSEC_PATH . $relative_base . '.css' ) ) {
+			wp_enqueue_style(
+				$handle,
+				PWSEC_URL . $relative_base . '.css',
+				is_admin() ? array( 'wp-theme' ) : array(),
+				$asset['version']
+			);
+		}
+
+		return true;
 	}
 }

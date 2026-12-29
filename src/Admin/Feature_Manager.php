@@ -1,11 +1,13 @@
 <?php
 /**
  * GENERATED FILE - DO NOT EDIT.
- * Source: scripts/templates/plugin-kernel/Feature_Manager.security.php.tpl
+ * Source: scripts/templates/plugin-kernel/Feature_Manager.clean.php.tpl
  * Regenerate with: scripts/sync-plugin-kernel
  */
 /**
- * Feature discovery and activation state.
+ * Feature manager.
+ *
+ * Loads generated feature metadata and manages activation state.
  *
  * @package PressWOW\Security\Admin
  */
@@ -15,149 +17,33 @@ declare( strict_types=1 );
 namespace PressWOW\Security\Admin;
 
 /**
- * Discover valid feature manifests and manage enabled features.
+ * Manages feature discovery, activation, and deactivation.
  */
 class Feature_Manager {
 
+	/**
+	 * WordPress option key for active features.
+	 */
 	private const OPTION_KEY = 'pwsec_active_features';
 
-	private const AUTOLOAD_VERSION = 2;
-
 	/**
-	 * Discovered manifests keyed by slug.
+	 * Discovered features keyed by slug.
 	 *
 	 * @var array<string, array<string, mixed>>
 	 */
 	private array $features = array();
 
-	/**
-	 * Active, discovered feature slugs.
-	 *
-	 * @var array<string>
-	 */
-	private array $active_features = array();
-
 	public function __construct() {
 		$this->discover_features();
-
-		$stored = get_option( self::OPTION_KEY, array() );
-		$stored = is_array( $stored ) ? $stored : array();
-		if ( array() === $this->features ) {
-			$this->active_features = array_values( array_filter( $stored, 'is_string' ) );
-			return;
-		}
-
-		$normalized = array_values(
-			array_unique(
-				array_filter(
-					$stored,
-					fn( mixed $slug ): bool => is_string( $slug ) && isset( $this->features[ $slug ] )
-				)
-			)
-		);
-
-		$this->active_features = $normalized;
+		add_action( 'update_option_' . self::OPTION_KEY, array( self::class, 'notify_deactivations' ), 10, 2 );
 	}
 
-	/**
-	 * Get every discovered feature in deterministic order.
-	 *
-	 * @return array<string, array<string, mixed>>
-	 */
-	public function get_all_features(): array {
-		return $this->features;
-	}
-
-	/**
-	 * Get enabled, discovered feature slugs.
-	 *
-	 * @return array<string>
-	 */
-	public function get_active_slugs(): array {
-		return $this->active_features;
-	}
-
-	public function is_active( string $slug ): bool {
-		return in_array( $slug, $this->active_features, true );
-	}
-
-	public function activate( string $slug ): bool {
-		if ( ! isset( $this->features[ $slug ] ) ) {
-			return false;
+	/** Handle manager and direct option writes through the same WordPress hook. */
+	public static function notify_deactivations( mixed $old, mixed $updated ): void {
+		foreach ( array_diff( self::slugs( $old ), self::slugs( $updated ) ) as $slug ) {
+			/** Fires once for each slug removed from the active feature list. */
+			do_action( 'pwsec_feature_deactivated', $slug );
 		}
-
-		if ( ! $this->is_active( $slug ) ) {
-			$this->active_features[] = $slug;
-			$this->save_active_features();
-			do_action( 'pwsec_feature_activated_' . $slug );
-		}
-
-		return true;
-	}
-
-	public function deactivate( string $slug ): bool {
-		if ( ! isset( $this->features[ $slug ] ) ) {
-			return false;
-		}
-
-		if ( $this->is_active( $slug ) ) {
-			$this->active_features = array_values( array_diff( $this->active_features, array( $slug ) ) );
-			$this->save_active_features();
-			do_action( 'pwsec_feature_deactivated_' . $slug );
-		}
-
-		return true;
-	}
-
-	/**
-	 * Persist deduplicated active slugs while pruning retired features when the registry is loaded.
-	 */
-	private function save_active_features(): void {
-		$filtered = array_filter( $this->active_features, 'is_string' );
-		if ( array() !== $this->features ) {
-			$filtered = array_filter(
-				$filtered,
-				fn( string $active_slug ): bool => isset( $this->features[ $active_slug ] )
-			);
-		}
-		$this->active_features = array_values( array_unique( $filtered ) );
-		update_option( self::OPTION_KEY, $this->active_features, true );
-	}
-
-	public function migrate_autoload_policy(): void {
-		if ( array() !== $this->features && get_option( self::OPTION_KEY, array() ) !== $this->active_features ) {
-			$this->save_active_features();
-		}
-
-		$version_option = self::OPTION_KEY . '_autoload_version';
-		if ( self::AUTOLOAD_VERSION <= (int) get_option( $version_option, 0 ) ) {
-			return;
-		}
-		wp_set_option_autoload( self::OPTION_KEY, true );
-		$updated = update_option( $version_option, self::AUTOLOAD_VERSION, true );
-		if ( ! $updated ) {
-			wp_set_option_autoload( $version_option, true );
-		}
-	}
-
-	/**
-	 * Get one manifest.
-	 *
-	 * @param string $slug Feature slug.
-	 * @return array<string, mixed>|null
-	 */
-	public function get_feature_metadata( string $slug ): ?array {
-		return $this->features[ $slug ] ?? null;
-	}
-
-	/**
-	 * Compatibility alias for existing callers.
-	 *
-	 * @param string $slug Feature slug.
-	 * @return array<string, mixed>|null
-	 */
-	public function get_feature( string $slug ): ?array {
-		return $this->get_feature_metadata( $slug );
 	}
 
 	/**
@@ -197,5 +83,65 @@ class Feature_Manager {
 			$data['path']            = PWSEC_PATH . $data['path'];
 			$this->features[ $slug ] = $data;
 		}
+	}
+
+	/**
+	 * Get all discovered features.
+	 *
+	 * @return array<string, array<string, mixed>>
+	 */
+	public function get_all_features(): array {
+		return $this->features;
+	}
+
+	/** @return list<string> */
+	private static function slugs( mixed $value ): array {
+		return is_array( $value ) ? array_values( array_unique( array_filter( $value, 'is_string' ) ) ) : array();
+	}
+
+	/** @return list<string> */
+	public function get_active_slugs(): array {
+		$active = self::slugs( get_option( self::OPTION_KEY, array() ) );
+		return array_values( array_filter( $active, fn( string $slug ): bool => isset( $this->features[ $slug ] ) ) );
+	}
+
+	public function is_active( string $slug ): bool {
+		return in_array( $slug, $this->get_active_slugs(), true );
+	}
+
+	public function activate( string $slug ): bool {
+		return $this->set_active( $slug, true );
+	}
+
+	public function deactivate( string $slug ): bool {
+		return $this->set_active( $slug, false );
+	}
+
+	private function set_active( string $slug, bool $enabled ): bool {
+		if ( ! isset( $this->features[ $slug ] ) ) {
+			return false;
+		}
+
+		$active = $this->get_active_slugs();
+		if ( in_array( $slug, $active, true ) === $enabled ) {
+			return true;
+		}
+
+		$next = $enabled ? array( ...$active, $slug ) : array_values( array_diff( $active, array( $slug ) ) );
+		$done = update_option( self::OPTION_KEY, $next, true );
+		if ( $done ) {
+			do_action( ( $enabled ? 'pwsec_feature_activated_' : 'pwsec_feature_deactivated_' ) . $slug );
+		}
+		return $done;
+	}
+
+	/**
+	 * Get a single feature's data.
+	 *
+	 * @param string $slug Feature slug.
+	 * @return array<string, mixed>|null
+	 */
+	public function get_feature_metadata( string $slug ): ?array {
+		return $this->features[ $slug ] ?? null;
 	}
 }

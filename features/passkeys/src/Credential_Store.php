@@ -22,19 +22,13 @@ final class Credential_Store {
 
 	private const GENERATION_ATTEMPTS = 5;
 
-	/**
-	 * @var Closure(): int
-	 */
-	private Closure $now;
+	private static ?DateTimeZone $utc = null;
 
-	/**
-	 * @param wpdb                  $database WordPress database connection.
-	 * @param (Closure(): int)|null $now      Optional UTC timestamp provider.
-	 */
-	public function __construct(
-		private wpdb $database,
-		?Closure $now = null,
-	) {
+	/** @var Closure(): int */
+	private readonly Closure $now;
+
+	/** @param (Closure(): int)|null $now Optional UTC timestamp provider. */
+	public function __construct( private readonly wpdb $database, ?Closure $now = null ) {
 		$this->now = $now ?? static fn(): int => time();
 	}
 
@@ -50,21 +44,18 @@ final class Credential_Store {
 
 		$created_at = gmdate( 'Y-m-d H:i:s', ( $this->now )() );
 		for ( $attempt = 0; $attempt < self::GENERATION_ATTEMPTS; ++$attempt ) {
-			$handle   = random_bytes( self::HANDLE_BYTES );
-			$inserted = $this->database->insert(
-				$this->users_table(),
+			$handle = random_bytes( self::HANDLE_BYTES );
+			if ( false !== $this->database->insert(
+				$this->table( 'users' ),
 				array(
 					'user_id'     => $user_id,
 					'user_handle' => $handle,
 					'created_at'  => $created_at,
 				),
 				array( '%d', '%s', '%s' )
-			);
-
-			if ( false !== $inserted ) {
+			) ) {
 				return $handle;
 			}
-
 			$existing = $this->find_handle_by_user_id( $user_id );
 			if ( null !== $existing ) {
 				return $existing;
@@ -80,28 +71,9 @@ final class Credential_Store {
 		}
 
 		$handle = $this->database->get_var(
-			$this->database->prepare(
-				"SELECT user_handle FROM {$this->users_table()} WHERE user_id = %d LIMIT 1",
-				$user_id
-			)
+			$this->database->prepare( "SELECT user_handle FROM {$this->table( 'users' )} WHERE user_id = %d LIMIT 1", $user_id )
 		);
-
 		return is_string( $handle ) && self::HANDLE_BYTES === strlen( $handle ) ? $handle : null;
-	}
-
-	public function find_user_id_by_handle( string $handle ): ?int {
-		if ( self::HANDLE_BYTES !== strlen( $handle ) ) {
-			return null;
-		}
-
-		$user_id = $this->database->get_var(
-			$this->database->prepare(
-				"SELECT user_id FROM {$this->users_table()} WHERE user_handle = %s LIMIT 1",
-				$handle
-			)
-		);
-
-		return null === $user_id ? null : (int) $user_id;
 	}
 
 	public function add( Credential $credential ): Credential {
@@ -112,7 +84,7 @@ final class Credential_Store {
 		}
 
 		$inserted = $this->database->insert(
-			$this->credentials_table(),
+			$this->table( 'credentials' ),
 			array(
 				'user_id'                  => $credential->user_id,
 				'credential_id'            => $credential->credential_id,
@@ -131,16 +103,16 @@ final class Credential_Store {
 			array( '%d', '%s', '%s', '%s', '%d', '%s', '%s', '%d', '%d', '%s', '%s', '%s', '%s' )
 		);
 
-		if ( false === $inserted ) {
+		if ( false === $inserted || (int) $this->database->insert_id < 1 ) {
 			throw new RuntimeException( 'Unable to store the passkey credential.' );
 		}
 
-		$stored = $this->find_by_record_id( (int) $this->database->insert_id, $credential->user_id );
-		if ( null === $stored ) {
-			throw new RuntimeException( 'The stored passkey credential could not be loaded.' );
-		}
-
-		return $stored;
+		return $credential->with(
+			array(
+				'id'         => (int) $this->database->insert_id,
+				'transports' => $transports,
+			)
+		);
 	}
 
 	public function find_by_credential_id( string $credential_id ): ?Credential {
@@ -149,17 +121,9 @@ final class Credential_Store {
 		}
 
 		$row = $this->database->get_row(
-			$this->database->prepare(
-				"SELECT * FROM {$this->credentials_table()} WHERE credential_id_hash = %s LIMIT 1",
-				hash( 'sha256', $credential_id, true )
-			)
+			$this->database->prepare( "SELECT * FROM {$this->table( 'credentials' )} WHERE credential_id_hash = %s LIMIT 1", hash( 'sha256', $credential_id, true ) )
 		);
-
-		if ( null === $row || ! hash_equals( (string) $row->credential_id, $credential_id ) ) {
-			return null;
-		}
-
-		return $this->map_credential( $row );
+		return null !== $row && hash_equals( (string) $row->credential_id, $credential_id ) ? $this->map_credential( $row ) : null;
 	}
 
 	public function find_by_record_id( int $record_id, int $user_id ): ?Credential {
@@ -168,36 +132,21 @@ final class Credential_Store {
 		}
 
 		$row = $this->database->get_row(
-			$this->database->prepare(
-				"SELECT * FROM {$this->credentials_table()} WHERE id = %d AND user_id = %d LIMIT 1",
-				$record_id,
-				$user_id
-			)
+			$this->database->prepare( "SELECT * FROM {$this->table( 'credentials' )} WHERE id = %d AND user_id = %d LIMIT 1", $record_id, $user_id )
 		);
-
 		return null === $row ? null : $this->map_credential( $row );
 	}
 
-	/**
-	 * @return array<int, Credential>
-	 */
+	/** @return array<int, Credential> */
 	public function find_by_user( int $user_id ): array {
 		if ( $user_id < 1 ) {
 			return array();
 		}
 
 		$rows = $this->database->get_results(
-			$this->database->prepare(
-				"SELECT * FROM {$this->credentials_table()} WHERE user_id = %d ORDER BY id ASC",
-				$user_id
-			)
+			$this->database->prepare( "SELECT * FROM {$this->table( 'credentials' )} WHERE user_id = %d ORDER BY id ASC", $user_id )
 		);
-
-		if ( ! is_array( $rows ) ) {
-			return array();
-		}
-
-		return array_map( fn( object $row ): Credential => $this->map_credential( $row ), $rows );
+		return is_array( $rows ) ? array_map( $this->map_credential( ... ), $rows ) : array();
 	}
 
 	public function rename_for_user( int $record_id, int $user_id, string $label ): ?bool {
@@ -207,7 +156,7 @@ final class Credential_Store {
 		}
 
 		$updated = $this->database->update(
-			$this->credentials_table(),
+			$this->table( 'credentials' ),
 			array( 'label' => $label ),
 			array(
 				'id'      => $record_id,
@@ -228,12 +177,9 @@ final class Credential_Store {
 	}
 
 	public function delete_for_user( int $record_id, int $user_id ): bool {
-		if ( $record_id < 1 || $user_id < 1 ) {
-			return false;
-		}
-
-		return 1 === $this->database->delete(
-			$this->credentials_table(),
+		return $record_id > 0 && $user_id > 0
+		&& 1 === $this->database->delete(
+			$this->table( 'credentials' ),
 			array(
 				'id'      => $record_id,
 				'user_id' => $user_id,
@@ -252,25 +198,19 @@ final class Credential_Store {
 		bool $backup_state,
 		DateTimeImmutable $used_at,
 	): bool {
+		$counter_ok = ( 0 === $expected_counter && 0 === $new_counter ) || $new_counter > $expected_counter;
 		if (
-			$record_id < 1
-			|| $user_id < 1
-			|| $expected_counter < 0
-			|| $expected_counter_revision < 0
-			|| $new_counter < 0
-			|| ( $backup_state && ! $backup_eligible )
-			|| ! self::accepts_counter( $expected_counter, $new_counter )
+			$record_id < 1 || $user_id < 1 || $expected_counter < 0 || $expected_counter_revision < 0 || $new_counter < 0
+			|| ( $backup_state && ! $backup_eligible ) || ! $counter_ok
 		) {
 			return false;
 		}
 
-		$updated = $this->database->query(
+		return 1 === $this->database->query(
 			$this->database->prepare(
-				"UPDATE {$this->credentials_table()}
-				SET signature_counter = %d, counter_revision = counter_revision + 1,
-					backup_state = %d, last_used_at = %s
-				WHERE id = %d AND user_id = %d AND signature_counter = %d
-					AND counter_revision = %d AND backup_eligible = %d",
+				"UPDATE {$this->table( 'credentials' )}
+				SET signature_counter = %d, counter_revision = counter_revision + 1, backup_state = %d, last_used_at = %s
+				WHERE id = %d AND user_id = %d AND signature_counter = %d AND counter_revision = %d AND backup_eligible = %d",
 				$new_counter,
 				$backup_state ? 1 : 0,
 				self::format_utc( $used_at ),
@@ -281,30 +221,24 @@ final class Credential_Store {
 				$backup_eligible ? 1 : 0
 			)
 		);
-
-		return 1 === $updated;
 	}
 
 	public function delete_user_data( int $user_id ): void {
 		if ( $user_id < 1 ) {
 			return;
 		}
-
-		$this->database->delete( $this->credentials_table(), array( 'user_id' => $user_id ), array( '%d' ) );
-		$this->database->delete( $this->users_table(), array( 'user_id' => $user_id ), array( '%d' ) );
+		$this->database->delete( $this->table( 'credentials' ), array( 'user_id' => $user_id ), array( '%d' ) );
+		$this->database->delete( $this->table( 'users' ), array( 'user_id' => $user_id ), array( '%d' ) );
 	}
 
-	private function users_table(): string {
-		return $this->database->prefix . 'pwsec_passkey_users';
-	}
-
-	private function credentials_table(): string {
-		return $this->database->prefix . 'pwsec_passkey_credentials';
+	private function table( string $suffix ): string {
+		return $this->database->prefix . 'pwsec_passkey_' . $suffix;
 	}
 
 	private function map_credential( object $row ): Credential {
 		$transports = json_decode( (string) $row->transports, true );
 		$transports = is_array( $transports ) ? array_values( array_filter( $transports, 'is_string' ) ) : array();
+		$utc        = self::utc();
 
 		return new Credential(
 			(int) $row->id,
@@ -318,25 +252,17 @@ final class Credential_Store {
 			(bool) $row->backup_state,
 			null === $row->aaguid ? null : (string) $row->aaguid,
 			(string) $row->label,
-			self::parse_utc( (string) $row->created_at ),
-			null === $row->last_used_at ? null : self::parse_utc( (string) $row->last_used_at ),
+			new DateTimeImmutable( (string) $row->created_at, $utc ),
+			null === $row->last_used_at ? null : new DateTimeImmutable( (string) $row->last_used_at, $utc ),
 			isset( $row->counter_revision ) ? (int) $row->counter_revision : 0
 		);
 	}
 
 	private static function format_utc( DateTimeImmutable $date ): string {
-		return $date->setTimezone( new DateTimeZone( 'UTC' ) )->format( 'Y-m-d H:i:s' );
+		return $date->setTimezone( self::utc() )->format( 'Y-m-d H:i:s' );
 	}
 
-	private static function parse_utc( string $value ): DateTimeImmutable {
-		return new DateTimeImmutable( $value, new DateTimeZone( 'UTC' ) );
-	}
-
-	private static function accepts_counter( int $stored_counter, int $new_counter ): bool {
-		if ( 0 === $stored_counter && 0 === $new_counter ) {
-			return true;
-		}
-
-		return $new_counter > $stored_counter;
+	private static function utc(): DateTimeZone {
+		return self::$utc ??= new DateTimeZone( 'UTC' );
 	}
 }

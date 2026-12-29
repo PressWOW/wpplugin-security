@@ -34,13 +34,6 @@ if ( ! function_exists( 'update_user_meta' ) ) {
 	}
 }
 
-if ( ! function_exists( 'wp_check_password' ) ) {
-	function wp_check_password( string $password, string $hash, int|string $user_id = '' ): bool {
-		unset( $user_id );
-		return hash_equals( $hash, $password );
-	}
-}
-
 final class RecentAuthTest extends TestCase {
 
 	private int $user_id = 7;

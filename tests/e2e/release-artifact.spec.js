@@ -1,11 +1,10 @@
 const fs = require( 'fs' );
 const path = require( 'path' );
 const { test, expect } = require( '@wordpress/e2e-test-utils-playwright' );
+const { attachRuntimeGuards } = require( './helpers/runtime-guards' );
 const { addVirtualAuthenticator } = require( './features/passkeys/webauthn' );
 
 const RELEASE_ROOT = process.env.PWSEC_RELEASE_ROOT;
-
-test.describe.configure( { mode: 'serial' } );
 
 test( 'ships an isolated production archive that enrolls and authenticates', async ( {
 	page,
@@ -13,14 +12,13 @@ test( 'ships an isolated production archive that enrolls and authenticates', asy
 } ) => {
 	expect( RELEASE_ROOT ).toBeTruthy();
 	const releaseRoot = path.resolve( RELEASE_ROOT );
-	const archivePaths = fs.readdirSync( releaseRoot, {
-		recursive: true,
-	} );
+	const archivePaths = fs.readdirSync( releaseRoot, { recursive: true } );
 	expect(
 		archivePaths.filter( ( relative ) =>
 			/parsedown|plugin-update-checker/i.test( relative )
 		)
 	).toEqual( [] );
+
 	const pluginSource = fs.readFileSync(
 		path.join( releaseRoot, 'presswow-security.php' ),
 		'utf8'
@@ -28,7 +26,8 @@ test( 'ships an isolated production archive that enrolls and authenticates', asy
 	const versionMatch = pluginSource.match( /^ \* Version: (\S+)$/m );
 	expect( versionMatch ).not.toBeNull();
 	const expectedVersion = versionMatch[ 1 ];
-	const required = [
+
+	for ( const relative of [
 		'presswow-security.php',
 		'features/maintenance-mode/feature.json',
 		'features/maintenance-mode/settings.json',
@@ -51,8 +50,7 @@ test( 'ships an isolated production archive that enrolls and authenticates', asy
 		'vendor-prefixed/web-auth/webauthn-lib/src/PublicKeyCredential.php',
 		'src/Generated/Console_Update_Client.php',
 		'release-fixtures/artifacts-safe/dist-safe/release.local.php.txt',
-	];
-	for ( const relative of required ) {
+	] ) {
 		expect(
 			fs.existsSync( path.join( releaseRoot, relative ) ),
 			relative
@@ -66,7 +64,7 @@ test( 'ships an isolated production archive that enrolls and authenticates', asy
 		),
 		'utf8'
 	);
-	const expectedClasses = [
+	for ( const [ className, relative ] of [
 		[
 			'PressWOW\\\\Security\\\\Features\\\\Passkeys\\\\Login_Page',
 			'/features/passkeys/src/Login_Page.php',
@@ -99,8 +97,7 @@ test( 'ships an isolated production archive that enrolls and authenticates', asy
 			'PressWOW\\\\Security\\\\Features\\\\SecretPreviewLink\\\\Preview_Link',
 			'/features/secret-preview-link/src/Preview_Link.php',
 		],
-	];
-	for ( const [ className, relative ] of expectedClasses ) {
+	] ) {
 		expect( classMap ).toContain(
 			`'${ className }' => $baseDir . '${ relative }'`
 		);
@@ -122,14 +119,16 @@ test( 'ships an isolated production archive that enrolls and authenticates', asy
 		'bin',
 		'features/passkeys/src/js',
 		'features/passkeys/src/css',
-		'features/secret-preview-link/settings.json',
-		'features/secret-preview-link/src/Settings.php',
 		'features/secret-preview-link/src/js',
 		'scoper.inc.php',
 		'composer.json',
 		'composer.lock',
 		'package.json',
 		'package-lock.json',
+		'pnpm-lock.yaml',
+		'pnpm-workspace.yaml',
+		'phpunit.xml.dist',
+		'phpunit-multilingual.xml.dist',
 		'playwright.config.js',
 	] ) {
 		expect(
@@ -138,6 +137,7 @@ test( 'ships an isolated production archive that enrolls and authenticates', asy
 		).toBe( false );
 	}
 
+	const guards = attachRuntimeGuards( page );
 	const authenticator = await addVirtualAuthenticator( page );
 	try {
 		await page.goto( '/wp-login.php' );
@@ -148,18 +148,19 @@ test( 'ships an isolated production archive that enrolls and authenticates', asy
 			page.locator( '#wp-submit' ).click(),
 		] );
 		await admin.visitAdminPage( 'profile.php' );
+
 		const nonce = await page
 			.locator( '[data-pwsec-passkeys]' )
 			.getAttribute( 'data-rest-nonce' );
 		const pluginInformation = await page.evaluate( async ( restNonce ) => {
-			const response = await fetch(
+			const res = await fetch(
 				'/?rest_route=/pwsec-e2e/v1/plugin-information',
 				{
 					credentials: 'same-origin',
 					headers: { 'X-WP-Nonce': restNonce },
 				}
 			);
-			return response.json();
+			return res.json();
 		}, nonce );
 		expect( pluginInformation ).toEqual( {
 			is_stdclass: true,
@@ -171,18 +172,19 @@ test( 'ships an isolated production archive that enrolls and authenticates', asy
 				description: 'Security and privacy features for WordPress.',
 			},
 		} );
+
 		await page
 			.locator( '[data-pwsec-current-password]' )
 			.fill( 'password' );
 		await Promise.all( [
-			page.waitForNavigation( { waitUntil: 'domcontentloaded' } ),
+			page.waitForNavigation( { waitUntil: 'load' } ),
 			page.locator( '[data-pwsec-confirm-password]' ).click(),
 		] );
 		await page
 			.locator( '[data-pwsec-new-label]' )
 			.fill( 'Release archive' );
 		await Promise.all( [
-			page.waitForLoadState( 'domcontentloaded' ),
+			page.waitForNavigation( { waitUntil: 'load' } ),
 			page.locator( '[data-pwsec-add-passkey]' ).click(),
 		] );
 		await expect(
@@ -192,14 +194,11 @@ test( 'ships an isolated production archive that enrolls and authenticates', asy
 		).toBeVisible();
 
 		const runtime = await page.evaluate( async ( restNonce ) => {
-			const response = await fetch(
-				'/?rest_route=/pwsec-e2e/v1/runtime',
-				{
-					credentials: 'same-origin',
-					headers: { 'X-WP-Nonce': restNonce },
-				}
-			);
-			return response.json();
+			const res = await fetch( '/?rest_route=/pwsec-e2e/v1/runtime', {
+				credentials: 'same-origin',
+				headers: { 'X-WP-Nonce': restNonce },
+			} );
+			return res.json();
 		}, nonce );
 		expect( runtime.scoped ).toEqual( {
 			cbor: true,
@@ -227,7 +226,9 @@ test( 'ships an isolated production archive that enrolls and authenticates', asy
 			),
 			page.locator( '[data-pwsec-passkey-submit]' ).click(),
 		] );
+		guards.assertClean();
 	} finally {
+		guards.detach();
 		await authenticator.remove();
 	}
 } );

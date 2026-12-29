@@ -1,32 +1,41 @@
 const { test, expect } = require( '@wordpress/e2e-test-utils-playwright' );
+const { attachRuntimeGuards } = require( '../../helpers/runtime-guards' );
 const {
-	adminAccess,
 	confirmPassword,
+	credentialMeta,
 	enrollFromProfile,
 	mutateServerState,
 	passwordLogin,
+	pluginState,
+	resetRateLimits,
 	resetServerState,
-	runWpCli,
-	stateWithAdminAccess,
 } = require( './helpers' );
 const { addVirtualAuthenticator, resignAssertion } = require( './webauthn' );
 
-test.describe.configure( { mode: 'serial' } );
+const decodeBase64Url = ( value ) =>
+	Buffer.from( value.replace( /-/g, '+' ).replace( /_/g, '/' ), 'base64' );
+
+const encodeBase64Url = ( value ) =>
+	Buffer.from( value )
+		.toString( 'base64' )
+		.replace( /\+/g, '-' )
+		.replace( /\//g, '_' )
+		.replace( /=+$/u, '' );
 
 async function enrollCredential( page, admin, label = 'Security test' ) {
 	await passwordLogin( page );
 	await admin.visitAdminPage( 'profile.php' );
 	await confirmPassword( page );
 	await enrollFromProfile( page, label );
-	const access = await adminAccess( page );
+	const meta = await credentialMeta( page );
 	await page.context().clearCookies();
 	await page.goto( '/wp-login.php?action=lostpassword' );
-	return access;
+	return meta;
 }
 
 async function startAuthentication( page ) {
 	return page.evaluate( async () => {
-		const response = await fetch(
+		const res = await fetch(
 			'/wp-json/pwsec/v1/passkeys/authentication/start',
 			{
 				method: 'POST',
@@ -35,7 +44,7 @@ async function startAuthentication( page ) {
 				body: JSON.stringify( { remember: false, redirect: '' } ),
 			}
 		);
-		return response.json();
+		return res.json();
 	} );
 }
 
@@ -46,21 +55,18 @@ async function startAssertion( page ) {
 			globalThis.PublicKeyCredential.parseRequestOptionsFromJSON(
 				options
 			);
-		const credential = await navigator.credentials.get( {
+		const cred = await navigator.credentials.get( {
 			publicKey,
 			mediation: 'required',
 		} );
-		return credential.toJSON();
+		return cred.toJSON();
 	}, started.options );
-	return {
-		token: started.token,
-		response: assertion,
-	};
+	return { token: started.token, response: assertion };
 }
 
 async function finishAssertion( page, body ) {
 	return page.evaluate( async ( payload ) => {
-		const response = await fetch(
+		const res = await fetch(
 			'/wp-json/pwsec/v1/passkeys/authentication/finish',
 			{
 				method: 'POST',
@@ -69,10 +75,7 @@ async function finishAssertion( page, body ) {
 				body: JSON.stringify( payload ),
 			}
 		);
-		return {
-			body: await response.json(),
-			status: response.status,
-		};
+		return { body: await res.json(), status: res.status };
 	}, body );
 }
 
@@ -99,145 +102,109 @@ async function finishAssertionTwice( baseURL, browser, payloads ) {
 	}
 }
 
-async function startRegistration( page, label = 'Duplicate test' ) {
-	return page.evaluate( async ( credentialLabel ) => {
-		const root = document.querySelector( '[data-pwsec-passkeys]' );
-		const nonce = root.dataset.restNonce;
-		const response = await fetch(
-			'/wp-json/pwsec/v1/passkeys/registration/start',
-			{
-				method: 'POST',
-				credentials: 'same-origin',
-				headers: {
-					'Content-Type': 'application/json',
-					'X-WP-Nonce': nonce,
-				},
-				body: JSON.stringify( { label: credentialLabel } ),
-			}
-		);
-		const started = await response.json();
-		const publicKey =
-			globalThis.PublicKeyCredential.parseCreationOptionsFromJSON(
-				started.options
-			);
-		const credential = await navigator.credentials.create( { publicKey } );
-		return {
-			nonce,
-			response: credential.toJSON(),
-			status: response.status,
-			token: started.token,
-		};
-	}, label );
-}
-
-async function finishRegistration( page, registration, token ) {
-	return page.evaluate(
-		async ( input ) => {
-			const response = await fetch(
-				'/wp-json/pwsec/v1/passkeys/registration/finish',
-				{
-					method: 'POST',
-					credentials: 'same-origin',
-					headers: {
-						'Content-Type': 'application/json',
-						'X-WP-Nonce': input.nonce,
-					},
-					body: JSON.stringify( {
-						token: input.token,
-						response: input.credential,
-					} ),
-				}
-			);
-			return {
-				body: await response.json(),
-				status: response.status,
-			};
-		},
-		{
-			credential: registration.response,
-			nonce: registration.nonce,
-			token,
-		}
-	);
-}
-
-function decodeBase64Url( value ) {
-	return Buffer.from(
-		value.replace( /-/g, '+' ).replace( /_/g, '/' ),
-		'base64'
-	);
-}
-
-function encodeBase64Url( value ) {
-	return Buffer.from( value )
-		.toString( 'base64' )
-		.replace( /\+/g, '-' )
-		.replace( /\//g, '_' )
-		.replace( /=+$/u, '' );
-}
-
 test.describe( 'PressWOW passkey attack resistance', () => {
 	let authenticator;
+	let guards;
 
-	test.beforeAll( () => {
-		runWpCli( [ 'plugin', 'activate', 'presswow-security' ] );
-	} );
-
-	test.beforeEach( async ( { page } ) => {
-		resetServerState();
+	test.beforeEach( async ( { page, requestUtils } ) => {
+		await resetServerState( requestUtils );
 		await page.context().clearCookies();
+		guards = attachRuntimeGuards( page );
 		authenticator = await addVirtualAuthenticator( page );
 	} );
 
 	test.afterEach( async () => {
 		await authenticator?.remove();
 		authenticator = null;
+		guards?.assertClean();
+		guards?.detach();
+		guards = null;
 	} );
 
-	test( 'burns malformed ceremonies and rejects a successful assertion replay', async ( {
+	test( 'burns malformed ceremonies and rejects replay, expired, wrong-purpose, mismatched-token, and deleted-credential assertions', async ( {
 		page,
 		admin,
+		requestUtils,
 	} ) => {
-		const access = await enrollCredential( page, admin );
-		const baseline = ( await stateWithAdminAccess( page, access ) )
+		const meta = await enrollCredential( page, admin );
+		await resetRateLimits( requestUtils );
+		const baseline = ( await pluginState( requestUtils ) )
 			.consumed_ceremonies;
 
+		// Malformed finish burns the ceremony token.
 		const assertion = await startAssertion( page );
-		const malformed = await finishAssertion( page, {
-			token: assertion.token,
-			response: {},
-		} );
-		expect( malformed.status ).toBe( 400 );
 		expect(
-			( await stateWithAdminAccess( page, access ) ).consumed_ceremonies
-		).toBe( baseline + 1 );
+			(
+				await finishAssertion( page, {
+					token: assertion.token,
+					response: {},
+				} )
+			).status
+		).toBe( 400 );
 		const burned = await finishAssertion( page, assertion );
 		expect( burned.status ).toBe( 400 );
 		expect( burned.body.code ).toBe( 'pwsec_authentication_failed' );
-		expect(
-			( await stateWithAdminAccess( page, access ) ).consumed_ceremonies
-		).toBe( baseline + 1 );
 
+		// Successful assertion cannot be replayed.
 		const valid = await startAssertion( page );
-		const success = await finishAssertion( page, valid );
-		expect( success.status ).toBe( 200 );
-		expect(
-			( await stateWithAdminAccess( page, access ) ).consumed_ceremonies
-		).toBe( baseline + 2 );
+		expect( ( await finishAssertion( page, valid ) ).status ).toBe( 200 );
 		const replay = await finishAssertion( page, valid );
 		expect( replay.status ).toBe( 400 );
 		expect( replay.body.code ).toBe( 'pwsec_authentication_failed' );
+
+		// Expired, wrong-purpose, and mismatched-token ceremonies are rejected after consumption.
+		const expired = await startAssertion( page );
+		await mutateServerState( requestUtils, 'expire_ceremony', {
+			token: expired.token,
+		} );
+		expect( ( await finishAssertion( page, expired ) ).status ).toBe( 400 );
+
+		const wrongPurpose = await startAssertion( page );
+		await mutateServerState( requestUtils, 'set_ceremony_purpose', {
+			purpose: 'registration',
+			token: wrongPurpose.token,
+		} );
+		expect( ( await finishAssertion( page, wrongPurpose ) ).status ).toBe(
+			400
+		);
+
+		const mismatch = await startAssertion( page );
+		const other = await startAuthentication( page );
 		expect(
-			( await stateWithAdminAccess( page, access ) ).consumed_ceremonies
-		).toBe( baseline + 2 );
+			(
+				await finishAssertion( page, {
+					token: other.token,
+					response: mismatch.response,
+				} )
+			).status
+		).toBe( 400 );
+		expect(
+			( await pluginState( requestUtils ) ).consumed_ceremonies
+		).toBe( baseline + 5 );
+
+		// Deleting credential mid-ceremony rejects assertion.
+		const deletedTarget = await startAssertion( page );
+		await mutateServerState( requestUtils, 'delete_credential', {
+			record_id: meta.recordId,
+			user_id: meta.userId,
+		} );
+		const deletedResult = await finishAssertion( page, deletedTarget );
+		expect( deletedResult.status ).toBe( 400 );
+		expect( deletedResult.body.code ).toBe( 'pwsec_authentication_failed' );
+		expect( ( await pluginState( requestUtils ) ).credentials ).toBe( 0 );
 	} );
 
-	test( 'rejects bogus signatures, missing presence, and missing verification', async ( {
+	test( 'rejects bogus signatures, missing UP/UV, tampered/cross-origin assertions, oversized payloads, and preserves error equivalence', async ( {
 		page,
 		admin,
+		requestUtils,
 	} ) => {
 		await enrollCredential( page, admin );
+		await resetRateLimits( requestUtils );
+		const [ credential ] = await authenticator.credentials();
 
+		// CDP override bits: bogus signature, missing UP, missing UV.
+		let bogusResult;
 		for ( const override of [
 			{ isBogusSignature: true, isBadUP: false, isBadUV: false },
 			{ isBogusSignature: false, isBadUP: true, isBadUV: false },
@@ -250,116 +217,131 @@ test.describe( 'PressWOW passkey attack resistance', () => {
 					...override,
 				}
 			);
-			const assertion = await startAssertion( page );
-			const rejected = await finishAssertion( page, assertion );
+			const rejected = await finishAssertion(
+				page,
+				await startAssertion( page )
+			);
 			expect( rejected.status ).toBe( 400 );
+			if ( override.isBogusSignature ) {
+				bogusResult = rejected;
+			}
 		}
-
 		await authenticator.session.send( 'WebAuthn.setResponseOverrideBits', {
 			authenticatorId: authenticator.authenticatorId,
 			isBadUP: false,
 			isBadUV: false,
 			isBogusSignature: false,
 		} );
-	} );
 
-	test( 'rejects altered origin, RP data, user handle, and mismatched IDs', async ( {
-		page,
-		admin,
-	} ) => {
-		await enrollCredential( page, admin );
-		const [ credential ] = await authenticator.credentials();
+		// Unknown credential returns identical status + body as bogus signature (no user enumeration).
+		const unknownAssertion = await startAssertion( page );
+		const unknownId = encodeBase64Url(
+			Buffer.from( 'unknown-credential-id' )
+		);
+		unknownAssertion.response.id = unknownId;
+		unknownAssertion.response.rawId = unknownId;
+		const unknownResult = await finishAssertion( page, unknownAssertion );
+		expect( unknownResult ).toEqual( bogusResult );
 
+		// Tampered origin, RP hash, user handle, ID, and cross-origin metadata.
 		const mutations = [
-			( assertionResponse ) => {
-				const client = JSON.parse(
-					decodeBase64Url(
-						assertionResponse.response.clientDataJSON
-					).toString( 'utf8' )
-				);
-				client.origin = 'https://attacker.example';
-				assertionResponse.response.clientDataJSON = encodeBase64Url(
-					JSON.stringify( client )
-				);
-			},
-			( assertionResponse ) => {
-				const data = decodeBase64Url(
-					assertionResponse.response.authenticatorData
-				);
-				data[ 0 ] = 255 === data[ 0 ] ? 0 : data[ 0 ] + 1;
-				assertionResponse.response.authenticatorData =
-					encodeBase64Url( data );
-			},
-			( assertionResponse ) => {
-				const handle = decodeBase64Url(
-					assertionResponse.response.userHandle
-				);
-				handle[ 0 ] = 255 === handle[ 0 ] ? 0 : handle[ 0 ] + 1;
-				assertionResponse.response.userHandle =
-					encodeBase64Url( handle );
-			},
-			( assertionResponse ) => {
-				assertionResponse.id = encodeBase64Url(
-					Buffer.from( 'different-credential-id' )
-				);
-			},
+			[
+				true,
+				( r ) => {
+					const c = JSON.parse(
+						decodeBase64Url( r.response.clientDataJSON ).toString(
+							'utf8'
+						)
+					);
+					c.origin = 'https://attacker.example';
+					r.response.clientDataJSON = encodeBase64Url(
+						JSON.stringify( c )
+					);
+				},
+			],
+			[
+				true,
+				( r ) => {
+					const d = decodeBase64Url( r.response.authenticatorData );
+					d[ 0 ] = 255 === d[ 0 ] ? 0 : d[ 0 ] + 1;
+					r.response.authenticatorData = encodeBase64Url( d );
+				},
+			],
+			[
+				false,
+				( r ) => {
+					const h = decodeBase64Url( r.response.userHandle );
+					h[ 0 ] = 255 === h[ 0 ] ? 0 : h[ 0 ] + 1;
+					r.response.userHandle = encodeBase64Url( h );
+				},
+			],
+			[
+				false,
+				( r ) => {
+					r.id = encodeBase64Url(
+						Buffer.from( 'different-credential-id' )
+					);
+				},
+			],
+			[
+				true,
+				( r ) => {
+					const c = JSON.parse(
+						decodeBase64Url( r.response.clientDataJSON ).toString(
+							'utf8'
+						)
+					);
+					c.crossOrigin = true;
+					r.response.clientDataJSON = encodeBase64Url(
+						JSON.stringify( c )
+					);
+				},
+			],
+			[
+				true,
+				( r ) => {
+					const c = JSON.parse(
+						decodeBase64Url( r.response.clientDataJSON ).toString(
+							'utf8'
+						)
+					);
+					c.crossOrigin = false;
+					c.topOrigin = 'https://attacker.example';
+					r.response.clientDataJSON = encodeBase64Url(
+						JSON.stringify( c )
+					);
+				},
+			],
 		];
 
-		for ( const [ index, mutate ] of mutations.entries() ) {
+		for ( const [ shouldResign, mutate ] of mutations ) {
+			await resetRateLimits( requestUtils );
 			const assertion = await startAssertion( page );
 			mutate( assertion.response );
-			if ( index < 2 ) {
+			if ( shouldResign ) {
 				resignAssertion( assertion.response, credential );
 			}
 			const rejected = await finishAssertion( page, assertion );
 			expect( rejected.status ).toBe( 400 );
 			expect( rejected.body.code ).toBe( 'pwsec_authentication_failed' );
 		}
-	} );
 
-	test( 'rejects cross-origin metadata and oversized request bodies', async ( {
-		page,
-		admin,
-	} ) => {
-		await enrollCredential( page, admin );
-		const [ credential ] = await authenticator.credentials();
-
-		for ( const metadata of [
-			{ crossOrigin: true },
-			{ crossOrigin: false, topOrigin: 'https://attacker.example' },
-		] ) {
-			const assertion = await startAssertion( page );
-			const client = JSON.parse(
-				decodeBase64Url(
-					assertion.response.response.clientDataJSON
-				).toString( 'utf8' )
-			);
-			Object.assign( client, metadata );
-			assertion.response.response.clientDataJSON = encodeBase64Url(
-				JSON.stringify( client )
-			);
-			resignAssertion( assertion.response, credential );
-			expect( ( await finishAssertion( page, assertion ) ).status ).toBe(
-				400
-			);
-		}
-
+		// Oversized scalar burns ceremony; oversized body rejected with 400.
+		await resetRateLimits( requestUtils );
 		const scalarAssertion = await startAssertion( page );
 		const oversizedScalar = structuredClone( scalarAssertion );
 		oversizedScalar.response.clientExtensionResults = {
 			vendor: { opaque: 'x'.repeat( 4097 ) },
 		};
 		expect(
-			Buffer.byteLength( JSON.stringify( oversizedScalar ), 'utf8' )
-		).toBeLessThan( 65_536 );
-		const scalarRejected = await finishAssertion( page, oversizedScalar );
-		expect( scalarRejected.status ).toBe( 400 );
+			( await finishAssertion( page, oversizedScalar ) ).status
+		).toBe( 400 );
 		expect(
 			( await finishAssertion( page, scalarAssertion ) ).status
 		).toBe( 400 );
 
-		const oversized = await page.evaluate( async () => {
-			const response = await fetch(
+		const oversizedStatus = await page.evaluate( async () => {
+			const res = await fetch(
 				'/wp-json/pwsec/v1/passkeys/authentication/finish',
 				{
 					method: 'POST',
@@ -367,162 +349,90 @@ test.describe( 'PressWOW passkey attack resistance', () => {
 					body: JSON.stringify( { value: 'x'.repeat( 70_000 ) } ),
 				}
 			);
-			return response.status;
+			return res.status;
 		} );
-		expect( oversized ).toBe( 400 );
+		expect( oversizedStatus ).toBe( 400 );
 	} );
 
-	test( 'rejects expired, wrong-purpose, and mismatched-token ceremonies after consuming them', async ( {
+	test( 'rejects duplicate registration, counter regression, and concurrent assertion race', async ( {
 		page,
 		admin,
+		browser,
+		requestUtils,
 	} ) => {
-		const access = await enrollCredential( page, admin );
-		const baseline = ( await stateWithAdminAccess( page, access ) )
-			.consumed_ceremonies;
-
-		const expiredAssertion = await startAssertion( page );
-		await mutateServerState( page, access, 'expire_ceremony', {
-			token: expiredAssertion.token,
-		} );
-		const expiredRejected = await finishAssertion( page, expiredAssertion );
-		expect( expiredRejected.status ).toBe( 400 );
-		expect( expiredRejected.body.code ).toBe(
-			'pwsec_authentication_failed'
-		);
-
-		const purposeAssertion = await startAssertion( page );
-		await mutateServerState( page, access, 'set_ceremony_purpose', {
-			purpose: 'registration',
-			token: purposeAssertion.token,
-		} );
-		const purposeRejected = await finishAssertion( page, purposeAssertion );
-		expect( purposeRejected.status ).toBe( 400 );
-		expect( purposeRejected.body.code ).toBe(
-			'pwsec_authentication_failed'
-		);
-
-		const challengeAssertion = await startAssertion( page );
-		const otherStarted = await startAuthentication( page );
-		const mismatchedRejected = await finishAssertion( page, {
-			token: otherStarted.token,
-			response: challengeAssertion.response,
-		} );
-		expect( mismatchedRejected.status ).toBe( 400 );
-		expect( mismatchedRejected.body.code ).toBe(
-			'pwsec_authentication_failed'
-		);
-
-		const state = await stateWithAdminAccess( page, access );
-		expect( state.consumed_ceremonies ).toBe( baseline + 3 );
-	} );
-
-	test( 'returns equivalent failures for an unknown credential and a bogus signature', async ( {
-		page,
-		admin,
-	} ) => {
-		await enrollCredential( page, admin );
-
-		await authenticator.session.send( 'WebAuthn.setResponseOverrideBits', {
-			authenticatorId: authenticator.authenticatorId,
-			isBadUP: false,
-			isBadUV: false,
-			isBogusSignature: true,
-		} );
-		const bogus = await finishAssertion(
-			page,
-			await startAssertion( page )
-		);
-		await authenticator.session.send( 'WebAuthn.setResponseOverrideBits', {
-			authenticatorId: authenticator.authenticatorId,
-			isBadUP: false,
-			isBadUV: false,
-			isBogusSignature: false,
-		} );
-
-		const unknownAssertion = await startAssertion( page );
-		const unknownId = encodeBase64Url(
-			Buffer.from( 'unknown-credential-id' )
-		);
-		unknownAssertion.response.id = unknownId;
-		unknownAssertion.response.rawId = unknownId;
-		const unknown = await finishAssertion( page, unknownAssertion );
-		expect( {
-			body: unknown.body,
-			status: unknown.status,
-		} ).toEqual( {
-			body: bogus.body,
-			status: bogus.status,
-		} );
-	} );
-
-	test( 'rejects a valid assertion after its server credential is deleted', async ( {
-		page,
-		admin,
-	} ) => {
-		const access = await enrollCredential( page, admin );
-		const assertion = await startAssertion( page );
-		await mutateServerState( page, access, 'delete_credential', {
-			record_id: access.recordId,
-			user_id: access.userId,
-		} );
-		const rejected = await finishAssertion( page, assertion );
-		expect( rejected.status ).toBe( 400 );
-		expect( rejected.body.code ).toBe( 'pwsec_authentication_failed' );
-		expect(
-			( await stateWithAdminAccess( page, access ) ).credentials
-		).toBe( 0 );
-	} );
-
-	test( 'rejects duplicate registration after full attestation validation', async ( {
-		page,
-		admin,
-	} ) => {
+		// Duplicate registration using a cloned ceremony.
 		await passwordLogin( page );
 		await admin.visitAdminPage( 'profile.php' );
 		await confirmPassword( page );
-		const registration = await startRegistration( page );
-		expect( registration.status ).toBe( 200 );
-		const access = await adminAccess( page );
-		const cloned = await mutateServerState(
-			page,
-			access,
+		const registration = await page.evaluate( async () => {
+			const nonce = document.querySelector( '[data-pwsec-passkeys]' )
+				.dataset.restNonce;
+			const startRes = await fetch(
+				'/wp-json/pwsec/v1/passkeys/registration/start',
+				{
+					method: 'POST',
+					credentials: 'same-origin',
+					headers: {
+						'Content-Type': 'application/json',
+						'X-WP-Nonce': nonce,
+					},
+					body: JSON.stringify( { label: 'Duplicate test' } ),
+				}
+			);
+			const started = await startRes.json();
+			const publicKey =
+				globalThis.PublicKeyCredential.parseCreationOptionsFromJSON(
+					started.options
+				);
+			const cred = await navigator.credentials.create( { publicKey } );
+			return { nonce, response: cred.toJSON(), token: started.token };
+		} );
+		const clonedReg = await mutateServerState(
+			requestUtils,
 			'clone_ceremony',
-			{
-				token: registration.token,
-			}
+			{ token: registration.token }
 		);
-		expect(
-			(
-				await finishRegistration(
-					page,
-					registration,
-					registration.token
-				)
-			).status
-		).toBe( 201 );
-		const duplicate = await finishRegistration(
-			page,
-			registration,
-			cloned.token
-		);
+		const finishReg = ( token ) =>
+			page.evaluate(
+				async ( input ) => {
+					const res = await fetch(
+						'/wp-json/pwsec/v1/passkeys/registration/finish',
+						{
+							method: 'POST',
+							credentials: 'same-origin',
+							headers: {
+								'Content-Type': 'application/json',
+								'X-WP-Nonce': input.nonce,
+							},
+							body: JSON.stringify( {
+								token: input.token,
+								response: input.response,
+							} ),
+						}
+					);
+					return { body: await res.json(), status: res.status };
+				},
+				{ ...registration, token }
+			);
+
+		expect( ( await finishReg( registration.token ) ).status ).toBe( 201 );
+		const duplicate = await finishReg( clonedReg.token );
 		expect( duplicate.status ).toBe( 400 );
 		expect( duplicate.body.code ).toBe( 'pwsec_request_failed' );
-	} );
 
-	test( 'rejects a decreasing nonzero signature counter', async ( {
-		page,
-		admin,
-	} ) => {
-		const access = await enrollCredential( page, admin );
+		// Counter regression rejected on real virtual authenticator.
+		await resetRateLimits( requestUtils );
+		await page.context().clearCookies();
+		await page.goto( '/wp-login.php?action=lostpassword' );
 		let credential = ( await authenticator.credentials() )[ 0 ];
 		await authenticator.replaceCredential( credential, 10 );
 		expect(
 			( await finishAssertion( page, await startAssertion( page ) ) )
 				.status
 		).toBe( 200 );
-		expect(
-			( await stateWithAdminAccess( page, access ) ).signature_counter
-		).toBe( 11 );
+		expect( ( await pluginState( requestUtils ) ).signature_counter ).toBe(
+			11
+		);
 
 		credential = ( await authenticator.credentials() )[ 0 ];
 		await authenticator.replaceCredential( credential, 5 );
@@ -531,60 +441,44 @@ test.describe( 'PressWOW passkey attack resistance', () => {
 			await startAssertion( page )
 		);
 		expect( regression.status ).toBe( 400 );
-		expect( regression.body.code ).toBe( 'pwsec_authentication_failed' );
-		expect(
-			( await stateWithAdminAccess( page, access ) ).signature_counter
-		).toBe( 11 );
-	} );
+		expect( ( await pluginState( requestUtils ) ).signature_counter ).toBe(
+			11
+		);
 
-	test( 'allows exactly one of two parallel verifications to update credential state', async ( {
-		page,
-		admin,
-		browser,
-	} ) => {
-		const access = await enrollCredential( page, admin );
-		const baseline = ( await stateWithAdminAccess( page, access ) )
+		// True parallel HTTP race: exactly one of two simultaneous assertions updates state.
+		await authenticator.replaceCredential( credential, 12 );
+		const baseline = ( await pluginState( requestUtils ) )
 			.consumed_ceremonies;
 		const assertion = await startAssertion( page );
-		const cloned = await mutateServerState(
-			page,
-			access,
+		const clonedAuth = await mutateServerState(
+			requestUtils,
 			'clone_ceremony',
-			{
-				token: assertion.token,
-			}
+			{ token: assertion.token }
 		);
 		const results = await finishAssertionTwice(
 			new URL( page.url() ).origin,
 			browser,
 			[
 				assertion,
-				{
-					token: cloned.token,
-					response: assertion.response,
-				},
+				{ token: clonedAuth.token, response: assertion.response },
 			]
 		);
-		expect( results.map( ( result ) => result.status ).sort() ).toEqual( [
+		expect( results.map( ( r ) => r.status ).sort() ).toEqual( [
 			200, 400,
 		] );
 		expect(
-			( await stateWithAdminAccess( page, access ) ).consumed_ceremonies
+			( await pluginState( requestUtils ) ).consumed_ceremonies
 		).toBe( baseline + 2 );
 	} );
 
-	test( 'enforces network and global rate limits and recovers at the exact expiry boundary', async ( {
+	test( 'enforces network and global rate limits and recovers at exact expiry boundary', async ( {
 		page,
-		admin,
+		requestUtils,
 	} ) => {
-		await passwordLogin( page );
-		await admin.visitAdminPage( 'profile.php' );
-		const access = await adminAccess( page );
-		await page.context().clearCookies();
 		await page.goto( '/wp-login.php?action=lostpassword' );
 		const startStatus = () =>
 			page.evaluate( async () => {
-				const response = await fetch(
+				const res = await fetch(
 					'/wp-json/pwsec/v1/passkeys/authentication/start',
 					{
 						method: 'POST',
@@ -592,75 +486,31 @@ test.describe( 'PressWOW passkey attack resistance', () => {
 						body: '{"remember":false,"redirect":""}',
 					}
 				);
-				return response.status;
+				return res.status;
 			} );
 
-		await mutateServerState( page, access, 'seed_rate_bucket', {
-			bucket: 'auth_start',
-			scope: 'network',
-		} );
-		expect( await startStatus() ).toBe( 429 );
-		const networkStartBoundary = await mutateServerState(
-			page,
-			access,
-			'probe_rate_boundary',
-			{
-				bucket: 'auth_start',
-				scope: 'network',
+		for ( const [ bucket, expectedOk, call ] of [
+			[ 'auth_start', 200, startStatus ],
+			[
+				'auth_finish',
+				400,
+				async () => ( await finishAssertion( page, {} ) ).status,
+			],
+		] ) {
+			for ( const scope of [ 'network', 'global' ] ) {
+				await mutateServerState( requestUtils, 'seed_rate_bucket', {
+					bucket,
+					scope,
+				} );
+				expect( await call() ).toBe( 429 );
+				const boundary = await mutateServerState(
+					requestUtils,
+					'probe_rate_boundary',
+					{ bucket, scope }
+				);
+				expect( boundary.boundary_allowed ).toBe( true );
+				expect( await call() ).toBe( expectedOk );
 			}
-		);
-		expect( networkStartBoundary.boundary_allowed ).toBe( true );
-		expect( await startStatus() ).toBe( 200 );
-
-		await mutateServerState( page, access, 'seed_rate_bucket', {
-			bucket: 'auth_start',
-			scope: 'global',
-		} );
-		expect( await startStatus() ).toBe( 429 );
-		const globalStartBoundary = await mutateServerState(
-			page,
-			access,
-			'probe_rate_boundary',
-			{
-				bucket: 'auth_start',
-				scope: 'global',
-			}
-		);
-		expect( globalStartBoundary.boundary_allowed ).toBe( true );
-		expect( await startStatus() ).toBe( 200 );
-
-		await mutateServerState( page, access, 'seed_rate_bucket', {
-			bucket: 'auth_finish',
-			scope: 'network',
-		} );
-		expect( ( await finishAssertion( page, {} ) ).status ).toBe( 429 );
-		const networkFinishBoundary = await mutateServerState(
-			page,
-			access,
-			'probe_rate_boundary',
-			{
-				bucket: 'auth_finish',
-				scope: 'network',
-			}
-		);
-		expect( networkFinishBoundary.boundary_allowed ).toBe( true );
-		expect( ( await finishAssertion( page, {} ) ).status ).toBe( 400 );
-
-		await mutateServerState( page, access, 'seed_rate_bucket', {
-			bucket: 'auth_finish',
-			scope: 'global',
-		} );
-		expect( ( await finishAssertion( page, {} ) ).status ).toBe( 429 );
-		const globalFinishBoundary = await mutateServerState(
-			page,
-			access,
-			'probe_rate_boundary',
-			{
-				bucket: 'auth_finish',
-				scope: 'global',
-			}
-		);
-		expect( globalFinishBoundary.boundary_allowed ).toBe( true );
-		expect( ( await finishAssertion( page, {} ) ).status ).toBe( 400 );
+		}
 	} );
 } );

@@ -1,95 +1,36 @@
-const path = require( 'path' );
-const { execFileSync } = require( 'child_process' );
 const { expect } = require( '@wordpress/e2e-test-utils-playwright' );
 
-const PLUGIN_ROOT = path.resolve( __dirname, '../../../..' );
 const ADMIN_USER = 'admin';
 const ADMIN_PASSWORD = 'password';
 
-function runWpCli( args ) {
-	return execFileSync(
-		'npm',
-		[
-			'run',
-			'wp-env',
-			'--',
-			'--config=.wp-env.test.json',
-			'run',
-			'cli',
-			'wp',
-			...args,
-		],
-		{
-			cwd: PLUGIN_ROOT,
-			encoding: 'utf8',
-			stdio: [ 'ignore', 'pipe', 'pipe' ],
-		}
-	).trim();
+async function resetServerState( requestUtils, options = {} ) {
+	await requestUtils.rest( {
+		path: '/pwsec-test/v1/reset',
+		method: 'POST',
+		data: options,
+	} );
 }
 
-function resetServerState() {
-	runWpCli( [
-		'eval',
-		`
-global $wpdb;
-foreach ( array(
-	$wpdb->prefix . 'pwsec_passkey_credentials',
-	$wpdb->prefix . 'pwsec_passkey_users',
-	$wpdb->prefix . 'pwsec_passkey_ceremonies',
-	$wpdb->prefix . 'pwsec_passkey_rate_limits'
-) as $table ) {
-	$wpdb->query( "DELETE FROM {$table}" );
-}
-delete_metadata( 'user', 0, '_pwsec_recent_authentication', '', true );
-update_option( 'pwsec_active_features', array( 'passkeys' ), false );
-update_option( 'users_can_register', 1, false );
-wp_set_password( 'password', 1 );
-`,
-	] );
+async function resetRateLimits( requestUtils ) {
+	await resetServerState( requestUtils, { rate_limits_only: true } );
 }
 
-function resetRateLimits() {
-	runWpCli( [
-		'eval',
-		'global $wpdb; $wpdb->query( "DELETE FROM {$wpdb->prefix}pwsec_passkey_rate_limits" );',
-	] );
+async function clearRecentAuth( requestUtils, login = ADMIN_USER ) {
+	await resetServerState( requestUtils, { clear_recent_auth: login } );
 }
 
-function ensureUser( login, password, role = 'subscriber' ) {
-	let existing = '';
-	try {
-		existing = runWpCli( [ 'user', 'get', login, '--field=ID' ] );
-	} catch {
-		// The deterministic fixture is created below when it does not exist.
-	}
-	if ( existing ) {
-		const match = existing.match( /(?:^|\n)([1-9][0-9]*)$/u );
-		if ( ! match ) {
-			throw new Error( 'Could not resolve the E2E user ID.' );
-		}
-		runWpCli( [
-			'user',
-			'update',
-			match[ 1 ],
-			`--user_pass=${ password }`,
-		] );
-		return Number( match[ 1 ] );
-	}
-
-	const created = runWpCli( [
-		'user',
-		'create',
-		login,
-		`${ login }@example.test`,
-		`--role=${ role }`,
-		`--user_pass=${ password }`,
-		'--porcelain',
-	] );
-	const match = created.match( /(?:^|\n)([1-9][0-9]*)$/u );
-	if ( ! match ) {
-		throw new Error( 'Could not create the E2E user.' );
-	}
-	return Number( match[ 1 ] );
+async function ensureUser(
+	requestUtils,
+	login,
+	password,
+	role = 'subscriber'
+) {
+	const result = await requestUtils.rest( {
+		path: '/pwsec-test/v1/ensure-user',
+		method: 'POST',
+		data: { login, password, role },
+	} );
+	return Number( result.id );
 }
 
 async function submitPasswordLogin(
@@ -126,22 +67,17 @@ async function passwordLogin(
 	await submitPasswordLogin( page, username, password );
 }
 
-async function clearLogin( page ) {
-	await page.context().clearCookies();
-	await page.goto( '/wp-login.php' );
-}
-
 async function confirmPassword( page, password = ADMIN_PASSWORD ) {
 	await page.locator( '[data-pwsec-current-password]' ).fill( password );
 	await Promise.all( [
-		page.waitForNavigation( { waitUntil: 'domcontentloaded' } ),
+		page.waitForNavigation( { waitUntil: 'load' } ),
 		page.locator( '[data-pwsec-confirm-password]' ).click(),
 	] );
 }
 
 async function confirmPasskey( page ) {
 	await Promise.all( [
-		page.waitForNavigation( { waitUntil: 'domcontentloaded' } ),
+		page.waitForNavigation( { waitUntil: 'load' } ),
 		page.locator( '[data-pwsec-confirm-passkey]' ).click(),
 	] );
 }
@@ -149,7 +85,7 @@ async function confirmPasskey( page ) {
 async function enrollFromProfile( page, label ) {
 	await page.locator( '[data-pwsec-new-label]' ).fill( label );
 	await Promise.all( [
-		page.waitForLoadState( 'domcontentloaded' ),
+		page.waitForNavigation( { waitUntil: 'load' } ),
 		page.locator( '[data-pwsec-add-passkey]' ).click(),
 	] );
 	await expect(
@@ -168,110 +104,39 @@ async function passkeyLogin( page ) {
 	] );
 }
 
-async function pluginState( page ) {
-	const root = page.locator( '[data-pwsec-passkeys]' );
-	const nonce = await root.getAttribute( 'data-rest-nonce' );
-	return page.evaluate( async ( restNonce ) => {
-		const response = await fetch( '/?rest_route=/pwsec-e2e/v1/state', {
-			headers: {
-				'X-WP-Nonce': restNonce,
-			},
-			credentials: 'same-origin',
-		} );
-		return response.json();
-	}, nonce );
+async function pluginState( requestUtils ) {
+	return requestUtils.rest( {
+		path: '/pwsec-e2e/v1/state',
+		method: 'GET',
+	} );
 }
 
-async function adminAccess( page ) {
+async function mutateServerState( requestUtils, action, payload = {} ) {
+	return requestUtils.rest( {
+		path: '/pwsec-e2e/v1/mutate',
+		method: 'POST',
+		data: { action, ...payload },
+	} );
+}
+
+async function credentialMeta( page ) {
 	const root = page.locator( '[data-pwsec-passkeys]' );
-	const nonce = await root.getAttribute( 'data-rest-nonce' );
 	const userId = Number( await root.getAttribute( 'data-user-id' ) );
 	const credential = page.locator( '[data-pwsec-credential]' ).last();
 	const recordId =
 		0 === ( await credential.count() )
 			? null
 			: Number( await credential.getAttribute( 'data-credential-id' ) );
-	expect( nonce ).toMatch( /^[a-f0-9]+$/u );
-	expect( userId ).toBeGreaterThan( 0 );
-	return {
-		cookies: ( await page.context().cookies() ).filter( ( cookie ) =>
-			cookie.name.startsWith( 'wordpress_' )
-		),
-		nonce,
-		recordId,
-		userId,
-	};
-}
-
-async function withAdminAccess( page, access, callback ) {
-	const context = page.context();
-	const originalCookies = await context.cookies();
-	await context.addCookies( access.cookies );
-	try {
-		return await callback( access.nonce );
-	} finally {
-		await context.clearCookies();
-		if ( originalCookies.length > 0 ) {
-			await context.addCookies( originalCookies );
-		}
-	}
-}
-
-async function mutateServerState( page, access, action, payload = {} ) {
-	return withAdminAccess( page, access, async ( nonce ) =>
-		page.evaluate(
-			async ( mutation ) => {
-				const response = await fetch(
-					'/?rest_route=/pwsec-e2e/v1/mutate',
-					{
-						method: 'POST',
-						credentials: 'same-origin',
-						headers: {
-							'Content-Type': 'application/json',
-							'X-WP-Nonce': mutation.nonce,
-						},
-						body: JSON.stringify( {
-							action: mutation.action,
-							...mutation.payload,
-						} ),
-					}
-				);
-				const body = await response.json();
-				if ( ! response.ok ) {
-					throw new Error( JSON.stringify( body ) );
-				}
-				if ( ! body.token && true !== body.mutated ) {
-					throw new Error( 'E2E mutation did not change state.' );
-				}
-				return body;
-			},
-			{ action, nonce, payload }
-		)
-	);
-}
-
-async function stateWithAdminAccess( page, access ) {
-	return withAdminAccess( page, access, async ( nonce ) =>
-		page.evaluate( async ( restNonce ) => {
-			const response = await fetch( '/?rest_route=/pwsec-e2e/v1/state', {
-				headers: { 'X-WP-Nonce': restNonce },
-				credentials: 'same-origin',
-			} );
-			if ( ! response.ok ) {
-				throw new Error( 'Could not read E2E state.' );
-			}
-			return response.json();
-		}, nonce )
-	);
+	return { recordId, userId };
 }
 
 module.exports = {
 	ADMIN_PASSWORD,
 	ADMIN_USER,
-	adminAccess,
-	clearLogin,
+	clearRecentAuth,
 	confirmPasskey,
 	confirmPassword,
+	credentialMeta,
 	enrollFromProfile,
 	ensureUser,
 	mutateServerState,
@@ -280,7 +145,5 @@ module.exports = {
 	pluginState,
 	resetRateLimits,
 	resetServerState,
-	runWpCli,
-	stateWithAdminAccess,
 	submitPasswordLogin,
 };

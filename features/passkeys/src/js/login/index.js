@@ -1,70 +1,24 @@
 import '../../css/login.css';
 
 import {
+	bootOnReady,
+	defaultRuntime,
 	isWebAuthnAuthenticationAvailable,
 	parseRequestOptions,
+	parseSameOriginUrl,
 	requestJson,
 	serializeCredential,
 } from '../shared/webauthn';
 
-function defaultRuntime() {
-	return {
-		document: globalThis.document,
-		location: globalThis.location,
-		fetch: ( ...args ) => globalThis.fetch( ...args ),
-		credentials: globalThis.navigator?.credentials,
-		credentialApi: globalThis.PublicKeyCredential,
-	};
-}
-
-function isCancellationError( error ) {
-	return (
-		Boolean( error ) &&
-		( error.name === 'AbortError' || error.name === 'NotAllowedError' )
-	);
-}
-
-export function resolveSafeRedirect( value, location ) {
-	if (
-		typeof value !== 'string' ||
-		value.length === 0 ||
-		value.startsWith( '//' )
-	) {
-		return null;
-	}
-
-	let target;
-	try {
-		target = new URL( value, location.href );
-	} catch {
-		return null;
-	}
-
-	if (
-		target.origin !== location.origin ||
-		! [ 'http:', 'https:' ].includes( target.protocol ) ||
-		target.username !== '' ||
-		target.password !== ''
-	) {
-		return null;
-	}
-
-	return target.href;
-}
+export const resolveSafeRedirect = ( value, location ) =>
+	parseSameOriginUrl( value, location )?.href ?? null;
 
 export function initializeLogin( config, suppliedRuntime = {} ) {
-	const runtime = {
-		...defaultRuntime(),
-		...suppliedRuntime,
-	};
-	const settled = Promise.resolve();
-	const inactive = {
-		start: () => settled,
-	};
+	const runtime = { ...defaultRuntime(), ...suppliedRuntime };
 	const form = runtime.document.querySelector( '#loginform' );
 	const root = runtime.document.querySelector( '[data-pwsec-passkey-login]' );
 	const button = root?.querySelector( '[data-pwsec-passkey-submit]' );
-	const errorElement = root?.querySelector( '[data-pwsec-passkey-error]' );
+	const errorEl = root?.querySelector( '[data-pwsec-passkey-error]' );
 
 	if (
 		! form ||
@@ -75,32 +29,21 @@ export function initializeLogin( config, suppliedRuntime = {} ) {
 			runtime.credentialApi
 		)
 	) {
-		return inactive;
+		const settled = Promise.resolve();
+		return { start: () => settled };
 	}
 
 	root.hidden = false;
-	const isInterimLogin = Boolean(
-		form.querySelector( '[name="interim-login"]' )
-	);
-	const isCustomizerLogin = Boolean(
+	const isInterim = Boolean( form.querySelector( '[name="interim-login"]' ) );
+	const isCustomizer = Boolean(
 		form.querySelector( '[name="customize-login"]' )
 	);
 
-	const clearError = () => {
-		if ( errorElement ) {
-			errorElement.textContent = '';
-			errorElement.hidden = true;
+	const setError = ( message = '' ) => {
+		if ( errorEl ) {
+			errorEl.textContent = message;
+			errorEl.hidden = ! message;
 		}
-	};
-
-	const showError = () => {
-		if ( ! errorElement ) {
-			return;
-		}
-		const message =
-			typeof config.loginError === 'string' ? config.loginError : '';
-		errorElement.textContent = message;
-		errorElement.hidden = message.length === 0;
 	};
 
 	const authenticate = async () => {
@@ -114,15 +57,17 @@ export function initializeLogin( config, suppliedRuntime = {} ) {
 			throw new Error( 'Passkey request failed.' );
 		}
 
-		const publicKey = parseRequestOptions( started.options );
 		let credential;
 		try {
 			credential = await runtime.credentials.get( {
-				publicKey,
+				publicKey: parseRequestOptions( started.options ),
 				mediation: 'required',
 			} );
 		} catch ( caught ) {
-			if ( isCancellationError( caught ) ) {
+			if (
+				caught?.name === 'AbortError' ||
+				caught?.name === 'NotAllowedError'
+			) {
 				return;
 			}
 			throw caught;
@@ -135,29 +80,19 @@ export function initializeLogin( config, suppliedRuntime = {} ) {
 			token: started.token,
 			response: serializeCredential( credential ),
 		} );
-
-		if ( isInterimLogin ) {
-			const interimRedirect = resolveSafeRedirect(
-				config.interimSuccessUrl,
-				runtime.location
-			);
-			if ( ! interimRedirect ) {
-				throw new Error( 'Passkey request failed.' );
-			}
-			const target = new URL( interimRedirect );
-			if ( isCustomizerLogin ) {
-				target.searchParams.set( 'customize-login', '1' );
-			}
-			runtime.location.assign( target.href );
-			return;
-		}
-
 		const redirect = resolveSafeRedirect(
-			finished.redirect,
+			isInterim ? config.interimSuccessUrl : finished.redirect,
 			runtime.location
 		);
 		if ( ! redirect ) {
 			throw new Error( 'Passkey request failed.' );
+		}
+
+		if ( isInterim && isCustomizer ) {
+			const target = new URL( redirect );
+			target.searchParams.set( 'customize-login', '1' );
+			runtime.location.assign( target.href );
+			return;
 		}
 		runtime.location.assign( redirect );
 	};
@@ -167,13 +102,16 @@ export function initializeLogin( config, suppliedRuntime = {} ) {
 		if ( inFlight ) {
 			return inFlight;
 		}
-
-		clearError();
+		setError();
 		button.disabled = true;
 		inFlight = authenticate()
-			.catch( () => {
-				showError();
-			} )
+			.catch( () =>
+				setError(
+					typeof config.loginError === 'string'
+						? config.loginError
+						: ''
+				)
+			)
 			.finally( () => {
 				button.disabled = false;
 				inFlight = null;
@@ -185,24 +123,7 @@ export function initializeLogin( config, suppliedRuntime = {} ) {
 		event.preventDefault();
 		start();
 	} );
-
-	return {
-		start,
-	};
+	return { start };
 }
 
-function boot() {
-	if ( globalThis.pwsecPasskeyLogin ) {
-		initializeLogin( globalThis.pwsecPasskeyLogin );
-	}
-}
-
-if ( typeof globalThis.document !== 'undefined' ) {
-	if ( globalThis.document.readyState === 'loading' ) {
-		globalThis.document.addEventListener( 'DOMContentLoaded', boot, {
-			once: true,
-		} );
-	} else {
-		boot();
-	}
-}
+bootOnReady( 'pwsecPasskeyLogin', initializeLogin );
