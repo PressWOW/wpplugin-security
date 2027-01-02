@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "siteTitle": "PressWOW Security & Privacy Docs",
+  "siteTagline": "Documentation for PressWOW Security & Privacy",
+  "siteUrl": "https://plugins.presswow.com/docs/security/",
+  "theme": "presswow-docs",
+  "postTypes": {
+    "pages": {
+      "titlePattern": "%title% (| %parent%) | %site-title%"
+    }
+  },
+  "defaults": {
+    "feed": true
+  }
+}
